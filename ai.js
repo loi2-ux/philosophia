@@ -259,11 +259,12 @@ ${o.parts.map(x => `[${x.from}-${x.to}] ${x.title}: ${x.summary}`).join('\n')}
 }
 
 /* ---------- the queue: runs automatically while the artifact is open and online ---------- */
+const SERIAL_KINDS = new Set(['W', 'G', 'L', 'O']); // these build the shared word and grammar books, so one at a time
 const PREP = {
-  state: '', cur: null, until: 0, rl: 0, paused: false, running: false, fails: {}, doneN: 0, lastErr: '',
+  state: '', cur: null, until: 0, rl: 0, paused: false, running: false, fails: {}, doneN: 0, lastErr: '', par: 3, okRun: 0, inflight: new Map(),
   label() {
     if (!APP.cap.sample) return 'AI 분석 불가';
-    return { running: '교재 준비 중', idle: '교재 준비 완료', paused: '자동 분석 일시정지', offline: '인터넷 연결 대기', hidden: '앱 비활성 — 일시정지', limited: '사용량 제한 — 일시정지', denied: 'Claude 사용 미허용', full: '저장 공간 가득 참 — 분석 멈춤', '': '' }[this.state] ?? '';
+    return { running: '교재 준비 중' + (this.inflight.size > 1 ? ` ×${this.inflight.size}` : ''), idle: '교재 준비 완료', paused: '자동 분석 일시정지', offline: '인터넷 연결 대기', hidden: '앱 비활성 — 일시정지', limited: '사용량 제한 — 일시정지', denied: 'Claude 사용 미허용', full: '저장 공간 가득 참 — 분석 멈춤', '': '' }[this.state] ?? '';
   },
   detail() {
     if (this.state === 'running' && this.cur) return this.cur.desc;
@@ -273,13 +274,15 @@ const PREP = {
   },
   start() { this.kick(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.kick(); }); },
   kick() { if (!this.running) setTimeout(() => this.loop(), 50); },
-  limit() { this.rl++; this.until = now() + Math.min(30, 3 * 2 ** (this.rl - 1)) * 60e3; this.state = 'limited'; setTimeout(() => this.kick(), this.until - now() + 1000); },
+  maxPar() { return Math.max(1, Math.min(5, Number(APP.st.settings.prepPar) || 3)); },
+  limit() { this.par = 1; this.okRun = 0; this.rl++; this.until = now() + Math.min(30, 3 * 2 ** (this.rl - 1)) * 60e3; this.state = 'limited'; setTimeout(() => this.kick(), this.until - now() + 1000); },
   failKey: t => t.kind + '|' + (t.pid || '') + '|' + (t.sid || t.key || t.k || ''),
   canTry(t) { const f = this.fails[this.failKey(t)]; return !f || (f.n < 3 && now() > f.t + 2 ** f.n * 60e3); },
   failed(t, e) { const k = this.failKey(t); const f = this.fails[k] || (this.fails[k] = { n: 0 }); f.n++; f.t = now(); f.msg = aiMsg(e); this.lastErr = `${t.desc}: ${f.msg}`; },
-  async next() {
+  async next(busy = { keys: new Set(), serial: false }) {
+    const ok = t => this.canTry(t) && !busy.keys.has(this.failKey(t)) && !(SERIAL_KINDS.has(t.kind) && busy.serial);
     const cur = APP.st.cursor;
-    const ps = Object.values(APP.papers).filter(p => p.status === 'ready' && !p.del).sort((a, b) => (b.id === cur?.pid) - (a.id === cur?.pid) || (a.added || 0) - (b.added || 0));
+    const ps = Object.values(APP.papers).filter(p => p.status === 'ready' && !p.del && !p.purged).sort((a, b) => (b.id === cur?.pid) - (a.id === cur?.pid) || (a.added || 0) - (b.added || 0));
     for (const p of ps) {
       await loadPaperData(p.id); const T = APP.text[p.id]; if (!T.s.length) continue;
       const lessons = T.s.filter(isLesson);
@@ -289,23 +292,25 @@ const PREP = {
       // the current sentence and the next two come before the paper outline
       for (let w = 0; w < order.length; w++) {
         const s = order[w]; const m = APP.mat[p.id + '_' + s.id];
-        for (const part of ['W', 'G']) if (!partDone(m, part, s)) { const t = { kind: part, pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} ${part === 'W' ? '어휘 분석' : '문법·구조 분석'}` }; if (this.canTry(t)) return t; }
-        const lt = this.lessonTask(p, m); if (lt) return lt;
-        if (!partDone(m, 'T', s)) { const t = { kind: 'T', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 진단 자료·기준 번역` }; if (this.canTry(t)) return t; }
+        let wait = false; // translation and the rest need this sentence's word and grammar analysis first
+        for (const part of ['W', 'G']) if (!partDone(m, part, s)) { const t = { kind: part, pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} ${part === 'W' ? '어휘 분석' : '문법·구조 분석'}` }; if (ok(t)) return t; wait = true; break; }
+        if (wait) continue;
+        const lt = this.lessonTask(p, m, ok); if (lt) return lt;
+        if (!partDone(m, 'T', s)) { const t = { kind: 'T', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 진단 자료·기준 번역` }; if (ok(t)) return t; continue; }
         const ci = Math.floor(T.idx.get(s.id) / 70);
-        if (!(o?.chunksDone || []).includes(ci)) { const t = { kind: 'O', pid: p.id, k: ci, desc: `${p.title || '논문'} · 논증 구조 파악 (${ci + 1}/${nChunks} 구간)` }; if (this.canTry(t)) return t; }
-        if ((o?.chunksDone || []).includes(ci) && !partDone(m, 'P', s)) { const t = { kind: 'P', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 철학적 해설` }; if (this.canTry(t)) return t; }
+        if (!(o?.chunksDone || []).includes(ci)) { const t = { kind: 'O', pid: p.id, k: ci, desc: `${p.title || '논문'} · 논증 구조 파악 (${ci + 1}/${nChunks} 구간)` }; if (ok(t)) return t; }
+        if ((o?.chunksDone || []).includes(ci) && !partDone(m, 'P', s)) { const t = { kind: 'P', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 철학적 해설` }; if (ok(t)) return t; }
       }
-      if (o && !o.complete && (o.chunksDone || []).length >= nChunks) { const t = { kind: 'O', pid: p.id, k: nChunks, desc: `${p.title || '논문'} · 전체 논지 정리` }; if (this.canTry(t)) return t; }
+      if (o && !o.complete && (o.chunksDone || []).length >= nChunks) { const t = { kind: 'O', pid: p.id, k: nChunks, desc: `${p.title || '논문'} · 전체 논지 정리` }; if (ok(t)) return t; }
     }
     return null;
   },
-  lessonTask(p, m) {
+  lessonTask(p, m, ok = t => this.canTry(t)) {
     if (!m?.G) return null;
     const want = [];
     for (const g of m.G.gram || []) { want.push([g.key, g.name, g.span]); (g.prereq || []).forEach(x => want.push([x.key, x.name, ''])); }
     for (let depth = 0; depth < 2; depth++) for (const [k] of want.slice()) (APP.gram[k]?.prereq || []).forEach(x => want.push([x.key, x.name, '']));
-    for (const [key, name, span] of want) if (!APP.gram[key]) { const t = { kind: 'L', key, lang: p.lang, name, sample: span ? cleanT(APP.text[p.id].s[APP.text[p.id].idx.get(m.sid)].t) : '', desc: `문법 수업 자료: ${name || key}` }; if (this.canTry(t)) return t; }
+    for (const [key, name, span] of want) if (!APP.gram[key]) { const t = { kind: 'L', key, lang: p.lang, name, sample: span ? cleanT(APP.text[p.id].s[APP.text[p.id].idx.get(m.sid)].t) : '', desc: `문법 수업 자료: ${name || key}` }; if (ok(t)) return t; }
     return null;
   },
   async run(t) {
@@ -314,9 +319,11 @@ const PREP = {
       if (t.kind === 'L') await taskL(t.lang, t.key, t.name, t.sample);
       else if (t.kind === 'O') await taskOutline(p, t.k);
       else { const s = APP.text[t.pid].s[APP.text[t.pid].idx.get(t.sid)]; await ({ W: taskW, G: taskG, T: taskT, X: taskX, P: taskP })[t.kind](p, s); }
-      this.rl = 0; this.doneN++; return true;
+      this.rl = 0; this.doneN++;
+      if (++this.okRun >= 12 && this.par < this.maxPar()) { this.par++; this.okRun = 0; } // calm for a while: allow one more at a time
+      return true;
     } catch (e) {
-      if (e?.code === 'rate_limited') { this.limit(); return false; }
+      if (e?.code === 'rate_limited' || /too many|concurren|429|overloaded/i.test(String(e?.message || e?.code || ''))) { this.limit(); return false; }
       if (e?.code === 'not_granted') { this.state = 'denied'; this.paused = true; return false; }
       if (e?.code === 'offline') { this.state = 'offline'; return false; }
       this.failed(t, e); return false;
@@ -324,6 +331,7 @@ const PREP = {
   },
   async loop() {
     if (this.running) return; this.running = true;
+    const fly = this.inflight;
     try {
       for (;;) {
         if (!APP.cap.sample) { this.state = 'noai'; break; }
@@ -333,17 +341,29 @@ const PREP = {
         if (this.until > now()) { this.state = 'limited'; break; }
         if (WQ.full) { this.state = 'full'; break; }
         if (AI.busy) { await sleep(1500); continue; }
-        const t = await this.next(); if (!t) { this.state = 'idle'; break; }
-        this.state = 'running'; this.cur = t; headerStatus(); prepUI();
-        await this.run(t); prepUI();
-        await sleep(250);
+        const cap = Math.max(1, Math.min(this.par, this.maxPar()));
+        while (fly.size < cap && this.until <= now()) {
+          const busy = { keys: new Set(fly.keys()), serial: [...fly.values()].some(v => SERIAL_KINDS.has(v.t.kind)) };
+          const t = await this.next(busy); if (!t) break;
+          const k = this.failKey(t);
+          const pr = this.run(t).finally(() => { fly.delete(k); prepUI(); });
+          fly.set(k, { t, pr }); this.cur = t; this.state = 'running'; headerStatus(); prepUI();
+          await sleep(200);
+        }
+        if (!fly.size) { if (this.until > now()) { this.state = 'limited'; break; } this.state = 'idle'; break; }
+        await Promise.race([...fly.values()].map(v => v.pr));
+        await sleep(200);
       }
-    } finally { this.running = false; this.cur = null; headerStatus(); prepUI(); }
+    } finally {
+      await Promise.allSettled([...fly.values()].map(v => v.pr));
+      this.running = false; this.cur = null; headerStatus(); prepUI();
+    }
   }
 };
 function prepUI() { if (['library', 'settings'].includes(APP.view)) rerender(); else if (APP.view === 'read') { const el = $('#prepline'); if (!el) return; const x = typeof LC === 'function' && LC(); if (x && sentReady(x.p.id, x.s) && !APP.ui.preparing) { rerender(); return; } el.textContent = PREP.label() + (PREP.detail() ? ' — ' + PREP.detail() : ''); } }
 async function prepNow(pid, sid) { // make the current sentence ready right away (used when the learner opens an unprepared sentence)
   const p = APP.papers[pid]; const s = APP.text[pid].s[APP.text[pid].idx.get(sid)];
+  if (p.purged) { toast('이 항목은 온라인 교재를 비웠습니다. 휴대폰에서 공부하거나 ··· → 온라인에서 다시 준비하기를 누르세요.'); return false; }
   for (const part of ['W', 'G', 'T']) {
     let guard = 0;
     while (!partDone(APP.mat[pid + '_' + sid], part, s) && guard++ < 6) {

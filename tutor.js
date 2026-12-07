@@ -103,7 +103,7 @@ VIEWS.read = () => {
     </div>
     ${blocksHTML(x, 'below')}
     ${audioBar(x)}
-    ${!ready ? `<p class="note">${IN_ARTIFACT ? `<span id="prepline">${esc(APP.ui.preparing || '자료 준비 중')}</span>` : '이 문장은 아직 자료가 없어요'}</p>` : ''}
+    ${!ready && x.p.purged && IN_ARTIFACT ? '<p class="note">이 항목은 휴대폰으로 보내고 온라인 교재를 비웠습니다. 휴대폰에서 공부하세요.</p>' : ''}${!ready && !(x.p.purged && IN_ARTIFACT) ? `<p class="note">${IN_ARTIFACT ? `<span id="prepline">${esc(APP.ui.preparing || '자료 준비 중')}</span>` : '이 문장은 아직 자료가 없어요'}</p>` : ''}
   </section>
   ${solo ? '' : `<section class="lesson">
     <nav class="stages scroll" aria-label="학습 단계">${STAGES.map(([k, n], j) => `<button class="stage ${k === st ? 'on' : ''} ${stageDone(x, k) ? 'ok' : ''}" data-act="stage" data-k="${k}"><b>${j + 1}</b>${n}</button>`).join('')}</nav>

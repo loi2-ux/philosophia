@@ -448,8 +448,11 @@ const SYNC_COLLS = ['papers', 'text', 'fn', 'mat', 'lex', 'gram', 'outline', 'no
 async function buildPack(opts = {}) {
   const since = opts.since || 0, pid = opts.pid || null;
   const data = {};
+  // the phone/iPad app never sends teaching materials back: they were made online and are still there or were cleared on purpose
+  const skip = APP.env !== 'artifact' && !opts.backup ? new Set(['text', 'fn', 'mat', 'outline', 'asset']) : new Set();
   for (const c of SYNC_COLLS) {
-    let rows = await STORE.all(c);
+    if (skip.has(c)) { data[c] = []; continue; }
+    let rows = pid && ['text', 'mat', 'asset', 'notes'].includes(c) ? await STORE.where(c, 'pid', pid) : pid && (c === 'fn' || c === 'outline') ? [await STORE.get(c, pid)].filter(Boolean) : await STORE.all(c);
     rows = rows.filter(r => (r.u || 0) > since);
     if (pid) rows = rows.filter(r => c === 'papers' ? r.id === pid : (c === 'text' || c === 'mat') ? r.pid === pid : (c === 'fn' || c === 'outline' || c === 'asset') ? r.pid === pid : c === 'notes' ? r.pid === pid : true);
     data[c] = rows.map(r => { const o = clone(r); delete o.k; return o; });
@@ -466,6 +469,7 @@ async function mergePack(pack, onp = () => {}) {
     const rows = pack.data?.[c] || []; let a = 0, u = 0, k = 0;
     for (const r of rows) {
       const id = docId(c, r); if (!id) continue;
+      if (APP.env === 'artifact' && c === 'mat' && APP.papers[r.pid]?.purged) { k++; continue; } // cleared online on purpose
       const cur = await STORE.get(c, id);
       if (!cur) { save(c, id, r); a++; continue; }
       if (c === 'notes') {

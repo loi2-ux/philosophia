@@ -99,6 +99,7 @@ function paperCard(p) {
   return `<article class="pcard">${showSt ? `<span class="pst ${cls}">${esc(label)}</span>` : ''}
   ${p.parent ? `<p class="mut sm">보충자료 · ${esc(APP.papers[p.parent]?.title || '')}</p>` : ''}<h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year].filter(Boolean).join(' · '))}</p>
   ${st ? `<div class="prog"><span>${st.fall ? '본문' : '진도'}</span>${bar(st.ml, st.mn, 'learn')}<b>${st.ml}/${st.mn}</b></div>${st.fall ? `<div class="prog"><span>각주</span>${bar(st.fl, st.fn, 'learn')}<b>${st.fl}/${st.fn}${st.fskip ? ` <span class="mut">· 건너뜀 ${st.fskip}</span>` : ''}</b></div>` : ''}${st.ready < st.n ? `<div class="prog"><span>준비</span>${bar(st.ready, st.n, 'prep')}<b>${st.ready}/${st.n}</b></div>` : ''}` : ''}
+  ${p.purged && APP.env === 'artifact' ? '<p class="mut sm">휴대폰으로 보냄 · 온라인 교재 비움</p>' : ''}
   ${p.missing?.length ? `<p class="mut sm warnc">빠진 파일 ${p.missing.length}개 — ··· 에서 추가</p>` : ''}
   ${p.scanned?.length ? `<p class="mut sm">스캔 페이지 ${p.scanned.length}쪽 — OCR 필요</p>` : ''}
   <div class="row">${p.status === 'ready' ? `<button class="btn sm" data-act="openPaper" data-p="${p.id}">강독</button>` : ''}<button class="btn sm line" data-act="paperMore" data-p="${p.id}">···</button></div></article>`;
@@ -109,7 +110,7 @@ ACT.paperMore = el => {
   sheet(`<h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year, p.journal, p.vol, p.pages && 'pp. ' + p.pages].filter(Boolean).join(' · '))}</p>
   ${html ? `<p class="mut sm">${esc([p.firstPub && '최초 게시 ' + p.firstPub, p.revised && '개정 ' + p.revised].filter(Boolean).join(' · '))}</p>` : ''}
   ${p.missing?.length ? `<div class="card warnbox"><p class="lab">빠진 파일</p><ul>${p.missing.map(m => `<li>${esc(m.label)}</li>`).join('')}</ul></div>` : ''}
-  <div class="table list">${p.status === 'ready' && (F.toc || []).length ? `<button class="trow" data-act="tocOpen" data-p="${p.id}">목차</button>` : ''}${F.refs || (F.extras || []).length ? `<button class="trow" data-act="refsOpen" data-p="${p.id}">참고문헌·부록</button>` : ''}${html ? `<button class="trow" data-act="srcInfo" data-p="${p.id}">출처·저작권</button>` : ''}${st?.fall ? `<button class="trow" data-act="fnAll" data-p="${p.id}" data-on="${st.fskip < st.fall ? 1 : 0}">${st.fskip < st.fall ? '각주 모두 건너뛰기' : '각주 모두 다시 포함'}</button>` : ''}${html && APP.env === 'artifact' ? `<label class="trow file" role="button" tabindex="0">빠진 파일 추가 (각주·보충자료·그림)<input type="file" multiple accept=".html,.htm,.xhtml,text/html,image/*" data-in="addMissing" data-p="${p.id}" hidden></label>` : ''}${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
+  <div class="table list">${p.status === 'ready' && (F.toc || []).length ? `<button class="trow" data-act="tocOpen" data-p="${p.id}">목차</button>` : ''}${F.refs || (F.extras || []).length ? `<button class="trow" data-act="refsOpen" data-p="${p.id}">참고문헌·부록</button>` : ''}${html ? `<button class="trow" data-act="srcInfo" data-p="${p.id}">출처·저작권</button>` : ''}${st?.fall ? `<button class="trow" data-act="fnAll" data-p="${p.id}" data-on="${st.fskip < st.fall ? 1 : 0}">${st.fskip < st.fall ? '각주 모두 건너뛰기' : '각주 모두 다시 포함'}</button>` : ''}${html && APP.env === 'artifact' ? `<label class="trow file" role="button" tabindex="0">빠진 파일 추가 (각주·보충자료·그림)<input type="file" multiple accept=".html,.htm,.xhtml,text/html,image/*" data-in="addMissing" data-p="${p.id}" hidden></label>` : ''}${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}${APP.env === 'artifact' ? `<button class="trow" data-act="exportPaper" data-p="${p.id}"><span>이 항목 보내기 (휴대폰·iPad)</span><span class="mut sm">${p.sentAt ? '보냄 ' + fmtDate(p.sentAt) : ''}</span></button>${p.purged ? `<button class="trow" data-act="unpurge" data-p="${p.id}">온라인에서 다시 준비하기</button>` : `<button class="trow" data-act="purgePaper" data-p="${p.id}">온라인 교재 비우기 (보낸 뒤 공간 확보)</button>`}` : `<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>`}${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
 };
 ACT.tocOpen = async el => { const pid = el.dataset.p; await loadPaperData(pid); tocSheet(pid); };
 function tocSheet(pid) {
@@ -143,7 +144,26 @@ ACT.delPaper = async el => {
   if (APP.st.cursor?.pid === p.id) { APP.st.cursor = null; saveState(); }
   delete APP.text[p.id]; render();
 };
-ACT.exportPaper = async el => { closeSheet(); const p = APP.papers[el.dataset.p]; await loadPaperData(p.id); const pack = await buildPack({ pid: p.id }); await deliverFile(`philosophia-${(p.author || 'paper').split(' ').pop()}-${p.year || ''}-${dayStr()}.json`.replace(/\s+/g, ''), JSON.stringify(pack)); };
+ACT.exportPaper = async el => {
+  closeSheet(); const p = APP.papers[el.dataset.p]; await loadPaperData(p.id); flushTime();
+  const st = paperStats(p); const pack = await buildPack({ pid: p.id, backup: APP.env !== 'artifact' });
+  const safe = String(p.title || p.author || 'paper').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40);
+  const ok = await deliverFile(`philosophia-${safe}-${dayStr()}.json`, JSON.stringify(pack));
+  if (ok && APP.env === 'artifact') { p.sentAt = pack.made; p.sentFull = st?.full || 0; p.u = now(); save('papers', p.id, p); toast(`보냈습니다 · 준비된 문장 ${st?.full || 0}/${st?.n || 0}개. 받은 파일은 iCloud Drive에 보관하세요.`); render(); }
+};
+/* clear an exported paper's teaching materials online to make room; the text, word book and records stay */
+ACT.purgePaper = async el => {
+  const p = APP.papers[el.dataset.p]; await loadPaperData(p.id); closeSheet();
+  const keys = Object.keys(APP.mat).filter(k => k.startsWith(p.id + '_'));
+  const after = keys.filter(k => (APP.mat[k].u || 0) > (p.sentAt || 0)).length;
+  if (!p.sentAt) { toast('먼저 ··· → 이 항목 보내기로 휴대폰에 보내 주세요. 보내지 않은 교재는 비울 수 없습니다.'); return; }
+  const msg = `${p.title}의 문장별 교재 ${keys.length}개를 온라인 앱에서 지웁니다.\n원문·단어장·문법장·학습 기록은 남고, 휴대폰에 보낸 교재도 그대로입니다.${after ? `\n주의: 보낸 뒤에 새로 준비된 ${after}개는 아직 휴대폰에 없습니다. 먼저 다시 보내는 것을 권합니다.` : ''}\n보낸 파일을 iCloud Drive 등에 보관해 두셨나요?`;
+  if (!await ask(msg, '비우기')) return;
+  keys.forEach(k => { remove('mat', k); delete APP.mat[k]; });
+  p.purged = now(); p.u = now(); save('papers', p.id, p); WQ.full = false; PREP.kick();
+  toast(`교재 ${keys.length}개를 비웠습니다. 이 자리에 다음 항목이 준비됩니다.`); render();
+};
+ACT.unpurge = el => { const p = APP.papers[el.dataset.p]; p.purged = 0; p.u = now(); save('papers', p.id, p); closeSheet(); PREP.kick(); toast('이 항목을 온라인에서 다시 준비합니다'); render(); };
 
 /* upload (online only) */
 function uploadPanel() {
@@ -255,10 +275,11 @@ ACT.ocr = async el => {
 function pendingAI() { const done = new Set(EV.list.filter(e => e.ty === 'aires').map(e => e.of)); return EV.list.filter(e => e.ty === 'aireq' && !done.has(e.id)); }
 function syncPanel() {
   const s = APP.st.sync || {}; const pend = pendingAI().length; const art = APP.env === 'artifact';
-  return `<section class="panel" id="syncp"><h2>${art ? 'iPad 앱과 동기화' : '온라인 앱과 동기화'}</h2>
-  <div class="table list"><button class="trow" data-act="syncOut"><span>${art ? 'iPad 앱으로 보내기' : '온라인 앱으로 보내기'}</span><span class="mut sm">${s.lastOut ? fmtDate(s.lastOut) : ''}</span></button>
-  <label class="trow file" role="button" tabindex="0"><span>${art ? 'iPad 앱 기록 가져오기' : '파일 가져오기'}</span><span class="mut sm">${s.lastIn ? fmtDate(s.lastIn) : ''}</span><input type="file" accept=".json,application/json" data-in="syncIn" hidden></label></div>
+  return `<section class="panel" id="syncp"><h2>${art ? '휴대폰·iPad 앱과 동기화' : '온라인 앱과 동기화'}</h2>
+  <div class="table list"><button class="trow" data-act="syncOut"><span>${art ? '휴대폰·iPad 앱으로 보내기 (전체)' : '온라인 앱으로 보내기'}</span><span class="mut sm">${s.lastOut ? fmtDate(s.lastOut) : ''}</span></button>
+  <label class="trow file" role="button" tabindex="0"><span>${art ? '휴대폰·iPad 앱 기록 가져오기' : '파일 가져오기'}</span><span class="mut sm">${s.lastIn ? fmtDate(s.lastIn) : ''}</span><input type="file" accept=".json,application/json" data-in="syncIn" hidden></label></div>
   <label class="tog"><input type="checkbox" data-in="syncFull" ${APP.ui.syncFull ? 'checked' : ''}> 전체 다시 보내기</label>
+  ${art ? '<p class="mut sm">항목이 크면 서재의 ··· → <b>이 항목 보내기</b>로 하나씩 보내세요. 휴대폰이 큰 파일을 한 번에 읽지 않아도 됩니다.</p>' : ''}
   ${pend && art ? `<div class="row"><button class="btn sm ghost" data-act="runPending">보류된 답변 ${pend}건 AI 평가</button></div>${liveBox('judge')}` : ''}
   ${APP.ui.syncRep ? `<p class="mut sm">${esc(APP.ui.syncRep)}</p>` : ''}</section>`;
 }
@@ -626,7 +647,7 @@ ACT.prepRetry = () => { PREP.fails = {}; PREP.lastErr = ''; PREP.kick(); render(
 ACT.persist = async () => { try { APP.persisted = await navigator.storage.persist(); toast(APP.persisted ? '영구 보존이 허용되었습니다' : '기기가 영구 보존을 허용하지 않았습니다. 백업을 자주 만들어 주세요.'); render(); } catch (e) { toast('이 기기에서는 요청할 수 없습니다'); } };
 ACT.exp = async el => {
   const k = el.dataset.k;
-  if (k === 'all') { for (const p of Object.values(APP.papers)) if (p.status === 'ready' && !p.del) await loadPaperData(p.id); flushTime(); const pack = await buildPack({ since: 0 }); return deliverFile(`philosophia-backup-${dayStr()}.json`, JSON.stringify(pack)); }
+  if (k === 'all') { for (const p of Object.values(APP.papers)) if (p.status === 'ready' && !p.del) await loadPaperData(p.id); flushTime(); const pack = await buildPack({ since: 0, backup: true }); return deliverFile(`philosophia-backup-${dayStr()}.json`, JSON.stringify(pack)); }
   if (k === 'vocab') { const rows = Object.values(APP.lex).map(L => { const km = knowledge(L.key, 'meaning'); return { ...L, state: { meaning: km.st, spelling: knowledge(L.key, 'spelling').st, listening: knowledge(L.key, 'listening').st }, right: km.right, wrong: km.wrong, errors: km.errs, firstStudied: (EV.byKey[L.key] || [])[0]?.t || null, lastReview: km.srs?.last || null, nextReview: km.srs?.due || null }; }); return deliverFile(`philosophia-vocab-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
   if (k === 'gram') { const rows = Object.values(APP.gram).map(g => { const kk = knowledge(g.key); return { ...g, state: kk.st, apply: knowledge(g.key, 'apply').st, wrong: kk.wrong, errors: kk.errs, firstStudied: (EV.byKey[g.key] || [])[0]?.t || null, nextReview: kk.srs?.due || null }; }); return deliverFile(`philosophia-grammar-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
   if (k === 'log') { flushTime(); return deliverFile(`philosophia-log-${dayStr()}.json`, JSON.stringify({ app: 'PHILOSOPHIA', kind: 'log', made: now(), events: EV.list }, null, 0)); }

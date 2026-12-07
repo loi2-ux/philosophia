@@ -284,3 +284,18 @@ body{background-color:var(--bg);background-image:var(--weave),repeating-linear-g
 
 .ftools{margin-top:12px}.ftools .seg{margin:0 0 10px;flex-wrap:wrap}.ftools .row{margin:0}
 @media(min-width:1024px){.read.solo{grid-template-columns:minmax(0,760px);justify-content:center}.read.solo .src{position:static;max-height:none}}
+/* small phones (iPhone 13 mini = 375pt wide): tighter frame, calmer sizes so the card shows without scrolling far */
+@media (max-width:430px){
+  .src{padding:14px 14px 12px!important;outline-offset:-5px!important}
+  .srchead .ptitle{font-size:calc(19px*var(--fs))}
+  .srchead{margin-bottom:8px}
+  .para{font-size:calc(15px*var(--fs));line-height:1.75}
+  .para .cur{font-size:1.06em;line-height:1.55}
+  .para .pb .ps:not(:nth-last-child(-n+2)){display:none}
+  .wcard{left:-6px;right:-6px;padding:14px 14px 12px;border-radius:14px}
+  .wcard .sent{font-size:calc(18px*var(--fs));line-height:1.5;margin-bottom:8px}
+  .wcard .ihead{margin:2px 0 6px;font-size:14px}
+  .wcard textarea{min-height:64px;font-size:16px}
+  .ftools .seg button{padding:6px 9px;font-size:14px}
+  .ftools .row .btn{padding:10px 14px;font-size:15px}
+}
