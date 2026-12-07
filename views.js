@@ -5,10 +5,12 @@
 const doneSids = pid => new Set(EV.list.filter(e => e.ty === 'done' && e.pid === pid).map(e => e.sid));
 function paperStats(p) {
   const T = APP.text[p.id]; if (!T) return null;
-  const lessons = T.s.filter(x => !x.x); let ready = 0, full = 0;
+  const lessons = T.s.filter(isLesson); let ready = 0, full = 0;
   lessons.forEach(s => { if (sentReady(p.id, s)) ready++; if (sentFull(p.id, s)) full++; });
-  const done = doneSids(p.id); const learned = lessons.filter(s => done.has(s.id)).length;
-  return { n: lessons.length, ready, full, learned };
+  const done = doneSids(p.id); const main = lessons.filter(s => !s.f), foot = lessons.filter(s => s.f);
+  const learned = lessons.filter(s => done.has(s.id)).length;
+  const sk = fnSkipSet(); const fall = T.s.filter(s => s.f && !s.x);
+  return { n: lessons.length, ready, full, learned, mn: main.length, ml: main.filter(s => done.has(s.id)).length, fn: foot.length, fl: foot.filter(s => done.has(s.id)).length, fskip: fall.filter(s => sk.has(s.id)).length, fall: fall.length };
 }
 function paperStatus(p, st) {
   if (p.status === 'noText') return ['err', '원문 확보 실패 — 텍스트를 추출하지 못함'];
@@ -51,7 +53,7 @@ function dueList() {
   Object.keys(APP.lex).forEach(k => { if (EV.byKey[k]) consider(k, 'v', 'meaning'); });
   if (APP.st.settings.listenRev) Object.keys(APP.lex).forEach(k => { if ((EV.byKey[k] || []).some(e => e.dim === 'listening')) consider(k, 'v', 'listening'); });
   Object.keys(APP.gram).forEach(k => { if (EV.byKey[k]) consider(k, 'g'); });
-  Object.keys(EV.byKey).filter(k => k.startsWith('s:')).forEach(k => consider(k, 's'));
+  const sk = fnSkipSet(); Object.keys(EV.byKey).filter(k => k.startsWith('s:') && !sk.has(k.split(':')[2])).forEach(k => consider(k, 's'));
   return out.sort((a, b) => b.score - a.score);
 }
 function todayQueue() {
@@ -66,11 +68,12 @@ function todayQueue() {
 
 /* ---------- library ---------- */
 VIEWS.library = () => {
-  const ps = Object.values(APP.papers).filter(p => !p.del).sort((a, b) => (a.added || 0) - (b.added || 0));
+  const byTitle = APP.st.settings.libSort === 'title';
+  const ps = Object.values(APP.papers).filter(p => !p.del).sort(byTitle ? (a, b) => sortTitle(a).localeCompare(sortTitle(b), 'en', { sensitivity: 'base', numeric: true }) : (a, b) => (a.added || 0) - (b.added || 0));
   ps.forEach(p => { if (!APP.text[p.id] && p.status === 'ready' && !APP.ui['ld' + p.id]) { APP.ui['ld' + p.id] = 1; loadPaperData(p.id).then(rerender); } });
   const c = APP.st.cursor; const cp = c && APP.papers[c.pid] && !APP.papers[c.pid].del ? APP.papers[c.pid] : null;
   const tq = APP.loaded ? todayQueue() : { items: [], total: 0, minutes: 0 };
-  const pos = cp && APP.text[cp.id] ? (() => { const L = APP.text[cp.id].s.filter(x => !x.x); return `${L.findIndex(s => s.id === c.sid) + 1}/${L.length}`; })() : '';
+  const pos = cp && APP.text[cp.id] ? (() => { const L = APP.text[cp.id].s.filter(isLesson); return `${L.findIndex(s => s.id === c.sid) + 1}/${L.length}`; })() : '';
   const art = APP.env === 'artifact';
   return `${APP.storeNote ? `<p class="note warnbox">${esc(APP.storeNote)}</p>` : ''}
   <section class="hero"><h1>서재</h1>
@@ -81,31 +84,51 @@ VIEWS.library = () => {
     <div class="row">${tq.items.length ? `<button class="btn" data-act="startReview">복습 시작</button><button class="btn ghost" data-act="nav" data-v="read">강독</button>` : `<button class="btn" data-act="nav" data-v="read">이어서 학습</button>`}</div>` : ''}
   </section>
   ${APP.ui.upProg ? `<div class="busy"><span class="spin"></span><span id="upprog">${esc(APP.ui.upProg)}</span></div>` : ''}
-  <section class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">논문</h2>${art ? `<button class="btn sm ghost" data-act="addPaper">+ 추가</button>` : `<label class="btn sm ghost file">가져오기<input type="file" accept=".json,application/json" data-in="syncIn" hidden></label>`}</div>
-    <div class="plist">${ps.length ? ps.map(paperCard).join('') : `<div class="panel empty"><p class="mut">${art ? '논문 PDF를 추가하세요.' : '온라인 앱에서 만든 파일을 가져오세요.'}</p></div>`}</div>
+  <section class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">논문</h2><span class="row" style="margin:0;gap:4px">${ps.length > 1 ? `<button class="btn sm ghost" data-act="libSort">${byTitle ? '제목순' : '추가순'}</button>` : ''}${art ? `<button class="btn sm ghost" data-act="addPaper">+ 추가</button>` : `<label class="btn sm ghost file">가져오기<input type="file" accept=".json,application/json" data-in="syncIn" hidden></label>`}</span></div>
+    <div class="plist">${ps.length ? ps.map(paperCard).join('') : `<div class="panel empty"><p class="mut">${art ? 'PDF·HTML·TXT 파일을 추가하세요.' : '온라인 앱에서 만든 파일을 가져오세요.'}</p></div>`}</div>
   </section>`;
 };
 ACT.addPaper = () => { sheet(uploadPanel(), { wide: true }); };
+const sortTitle = p => String(p.title || '').replace(/^(the|a|an|le|la|les|l'|der|die|das)\s+/i, '').replace(/^[^\p{L}\p{N}]+/u, '');
+ACT.libSort = () => { APP.st.settings.libSort = APP.st.settings.libSort === 'title' ? 'added' : 'title'; saveState(); render(); };
 ACT.focusUpload = ACT.addPaper;
 ACT.focusSync = () => go('settings');
 function paperCard(p) {
   const st = paperStats(p); const [cls, label] = paperStatus(p, st);
   const showSt = cls !== 'ok';
   return `<article class="pcard">${showSt ? `<span class="pst ${cls}">${esc(label)}</span>` : ''}
-  <h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year].filter(Boolean).join(' · '))}</p>
-  ${st ? `<div class="prog"><span>진도</span>${bar(st.learned, st.n, 'learn')}<b>${st.learned}/${st.n}</b></div>${st.ready < st.n ? `<div class="prog"><span>준비</span>${bar(st.ready, st.n, 'prep')}<b>${st.ready}/${st.n}</b></div>` : ''}` : ''}
+  ${p.parent ? `<p class="mut sm">보충자료 · ${esc(APP.papers[p.parent]?.title || '')}</p>` : ''}<h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year].filter(Boolean).join(' · '))}</p>
+  ${st ? `<div class="prog"><span>${st.fall ? '본문' : '진도'}</span>${bar(st.ml, st.mn, 'learn')}<b>${st.ml}/${st.mn}</b></div>${st.fall ? `<div class="prog"><span>각주</span>${bar(st.fl, st.fn, 'learn')}<b>${st.fl}/${st.fn}${st.fskip ? ` <span class="mut">· 건너뜀 ${st.fskip}</span>` : ''}</b></div>` : ''}${st.ready < st.n ? `<div class="prog"><span>준비</span>${bar(st.ready, st.n, 'prep')}<b>${st.ready}/${st.n}</b></div>` : ''}` : ''}
+  ${p.missing?.length ? `<p class="mut sm warnc">빠진 파일 ${p.missing.length}개 — ··· 에서 추가</p>` : ''}
   ${p.scanned?.length ? `<p class="mut sm">스캔 페이지 ${p.scanned.length}쪽 — OCR 필요</p>` : ''}
   <div class="row">${p.status === 'ready' ? `<button class="btn sm" data-act="openPaper" data-p="${p.id}">강독</button>` : ''}<button class="btn sm line" data-act="paperMore" data-p="${p.id}">···</button></div></article>`;
 }
 ACT.paperMore = el => {
   const p = APP.papers[el.dataset.p]; const st = paperStats(p);
+  const html = p.kind === 'html'; const F = APP.fn[p.id] || {};
   sheet(`<h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year, p.journal, p.vol, p.pages && 'pp. ' + p.pages].filter(Boolean).join(' · '))}</p>
-  <div class="table list">${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
+  ${html ? `<p class="mut sm">${esc([p.firstPub && '최초 게시 ' + p.firstPub, p.revised && '개정 ' + p.revised].filter(Boolean).join(' · '))}</p>` : ''}
+  ${p.missing?.length ? `<div class="card warnbox"><p class="lab">빠진 파일</p><ul>${p.missing.map(m => `<li>${esc(m.label)}</li>`).join('')}</ul></div>` : ''}
+  <div class="table list">${p.status === 'ready' && (F.toc || []).length ? `<button class="trow" data-act="tocOpen" data-p="${p.id}">목차</button>` : ''}${F.refs || (F.extras || []).length ? `<button class="trow" data-act="refsOpen" data-p="${p.id}">참고문헌·부록</button>` : ''}${html ? `<button class="trow" data-act="srcInfo" data-p="${p.id}">출처·저작권</button>` : ''}${st?.fall ? `<button class="trow" data-act="fnAll" data-p="${p.id}" data-on="${st.fskip < st.fall ? 1 : 0}">${st.fskip < st.fall ? '각주 모두 건너뛰기' : '각주 모두 다시 포함'}</button>` : ''}${html && APP.env === 'artifact' ? `<label class="trow file" role="button" tabindex="0">빠진 파일 추가 (각주·보충자료·그림)<input type="file" multiple accept=".html,.htm,.xhtml,text/html,image/*" data-in="addMissing" data-p="${p.id}" hidden></label>` : ''}${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
 };
+ACT.tocOpen = async el => { const pid = el.dataset.p; await loadPaperData(pid); tocSheet(pid); };
+function tocSheet(pid) {
+  const F = APP.fn[pid] || {}; const T = APP.text[pid]; const done = doneSids(pid);
+  sheet(`<h3>목차</h3><div class="table list toc">${(F.toc || []).map(h => { const i = h.sid ? T.idx.get(h.sid) : null; return `<button class="trow lv${h.lv}" data-act="tocGo" data-p="${pid}" data-sid="${h.sid || ''}" ${h.sid ? '' : 'disabled'}><span>${esc(h.t)}</span>${i != null && done.has(h.sid) ? '<span class="mut sm">✓</span>' : ''}</button>`; }).join('') || '<p class="mut">목차가 없습니다.</p>'}</div>`, { wide: true });
+}
+ACT.tocGo = el => { const pid = el.dataset.p, sid = el.dataset.sid; if (!sid) return; closeSheet(); stopSpeech(); APP.ui = { ...APP.ui, pick: null, tk: null, q: null, diagI: 0 }; setCursor(pid, sid, 'first'); prepFocus(); go('read'); };
+ACT.refsOpen = async el => { const pid = el.dataset.p; await loadPaperData(pid); const F = APP.fn[pid] || {}; const p = APP.papers[pid];
+  sheet(`<h3>참고문헌·부록</h3><p class="mut sm">학습 순서와 진도에는 들어가지 않습니다.</p>${F.refs ? `<details open><summary>참고문헌</summary><pre class="refs" lang="${p.lang}">${esc(F.refs)}</pre></details>` : ''}${(F.extras || []).map(e => `<details><summary>${esc(e.t)}</summary><pre class="refs" lang="${p.lang}">${esc(e.body)}</pre></details>`).join('')}`, { wide: true }); };
+ACT.srcInfo = el => { const p = APP.papers[el.dataset.p];
+  sheet(`<h3>출처·저작권</h3><div class="card"><p>${esc(p.author)}, “${esc(p.title)}”, <i>${esc(p.journal || '')}</i>${p.revised || p.firstPub ? ` (${esc(p.pubinfo || [p.firstPub, p.revised].filter(Boolean).join('; '))})` : ''}</p>${p.url ? `<p class="mut sm">${esc(p.url)}</p>` : ''}${p.copyright ? `<p class="mut sm">${esc(p.copyright)}</p>` : ''}<p class="mut sm">원본 파일: ${esc(p.source || '')}</p></div><p class="mut sm">개인 학습용으로만 쓰고, 원문을 다른 사람에게 배포하지 마세요.</p>`); };
+ACT.fnAll = async el => { const pid = el.dataset.p; await loadPaperData(pid); const on = el.dataset.on === '1'; const sids = APP.text[pid].s.filter(s => s.f && !s.x).map(s => s.id); addEvent('fnskip', { pid, f: '*', on, sids }); closeSheet(); toast(on ? '모든 각주를 건너뜁니다. 언제든 다시 포함할 수 있어요.' : '각주를 다시 학습 순서에 넣었습니다'); render(); };
+IN.addMissing = async el => { const files = [...(el.files || [])]; const pid = el.dataset.p; el.value = ''; if (!files.length) return; closeSheet();
+  try { APP.ui.upProg = '파일 읽는 중'; render(); const r = await importHtmlFiles(files, { lang: 'auto' }, m => { APP.ui.upProg = m; const e = $('#upprog'); if (e) e.textContent = m; }, { target: pid }); APP.ui.upProg = ''; PREP.kick(); const p = APP.papers[pid]; toast([...r.notices, p.missing?.length ? `아직 빠진 파일 ${p.missing.length}개` : '빠진 파일 없음'].join(' · ')); render(); }
+  catch (e) { APP.ui.upProg = ''; console.error(e); toast(e?.message || '파일을 처리하지 못했습니다'); render(); } };
 ACT.openPaper = async el => {
   const pid = el.dataset.p; await loadPaperData(pid); const T = APP.text[pid];
   const c = APP.st.cursor;
-  if (!c || c.pid !== pid) { const done = doneSids(pid); const s = T.s.find(x => !x.x && !done.has(x.id)) || T.s.find(x => !x.x); if (!s) { toast('본문 문장이 없습니다'); return; } setCursor(pid, s.id, 'first'); }
+  if (!c || c.pid !== pid) { const done = doneSids(pid); const s = T.s.find(x => isLesson(x) && !done.has(x.id)) || T.s.find(isLesson); if (!s) { toast('본문 문장이 없습니다'); return; } setCursor(pid, s.id, 'first'); }
   prepFocus(); go('read');
 };
 ACT.editPaper = async el => { closeSheet(); await loadPaperData(el.dataset.p); go('edit', { editPid: el.dataset.p, editPage: 0, editing: null }); };
@@ -113,10 +136,10 @@ ACT.examPaper = async el => { closeSheet(); await loadPaperData(el.dataset.p); g
 ACT.delPaper = async el => {
   const p = APP.papers[el.dataset.p]; closeSheet();
   if (!await ask(`"${p.title}"을 서재에서 지울까요? 원문과 학습 자료가 지워집니다. 단어장·문법장·학습 기록·연구 노트는 남습니다.`, '삭제', '취소', true)) return;
-  await loadPaperData(p.id); const T = APP.text[p.id];
+  let T = null; try { await loadPaperData(p.id); T = APP.text[p.id]; } catch (e) { console.warn(e); }
   for (let i = 0; i < (p.chunks || 0); i++) remove('text', p.id + '_' + i);
-  T.s.forEach(s => { remove('mat', p.id + '_' + s.id); delete APP.mat[p.id + '_' + s.id]; });
-  remove('fn', p.id); remove('outline', p.id); p.del = true; p.u = now(); save('papers', p.id, p);
+  Object.keys(APP.mat).filter(k => k.startsWith(p.id + '_')).forEach(k => { remove('mat', k); delete APP.mat[k]; }); // only materials that exist
+  remove('fn', p.id); remove('outline', p.id); Object.keys(APP.assets || {}).filter(k => k.startsWith(p.id + '|')).forEach(k => { remove('asset', k); delete APP.assets[k]; }); p.del = true; p.u = now(); save('papers', p.id, p);
   if (APP.st.cursor?.pid === p.id) { APP.st.cursor = null; saveState(); }
   delete APP.text[p.id]; render();
 };
@@ -127,13 +150,32 @@ function uploadPanel() {
   const u = APP.ui.up || (APP.ui.up = { lang: 'auto', pageStart: '' });
   const f = (k, l) => `<label><span>${l}</span><input data-in="up" data-k="${k}" value="${esc(u[k] || '')}"></label>`;
   return `<h3>논문 추가</h3>
-  <div class="row"><label class="btn file">파일 선택 (PDF·TXT·MD)<input type="file" accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" data-in="upfile" hidden></label></div>
+  <div class="row"><label class="btn file">파일 선택 (PDF·HTML·TXT·MD)<input type="file" multiple accept=".pdf,.txt,.md,.markdown,.html,.htm,.xhtml,application/pdf,text/plain,text/markdown,text/html,image/*" data-in="upfile" hidden></label></div>
+  <p class="mut sm">HTML은 여러 파일을 한 번에 고를 수 있어요 (본문·각주·보충자료·그림).</p>
   <div class="form2">${f('pageStart', '첫 쪽 번호')}<label><span>언어</span><select data-in="up" data-k="lang">${[['auto', '자동'], ['en', '영어'], ['fr', '프랑스어'], ['de', '독일어']].map(([k, n]) => `<option value="${k}" ${u.lang === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
   <details><summary>논문 정보 직접 입력</summary><div class="form2">${f('author', '저자')}${f('title', '원제')}${f('titleKo', '한국어 제목')}${f('year', '연도')}${f('journal', '학술지')}${f('vol', '권호')}${f('pages', '페이지')}${f('doi', 'DOI')}</div></details>
   <details><summary>본문 붙여넣기</summary><textarea id="pastebox" data-in="up" data-k="paste" rows="8">${esc(u.paste || '')}</textarea><button class="btn" data-act="importPaste">등록</button></details>`;
 }
 IN.up = el => { APP.ui.up[el.dataset.k] = el.value; };
-IN.upfile = async el => { const file = el.files?.[0]; el.value = ''; if (file) await doImport(file, null); };
+IN.upfile = async el => {
+  const files = [...(el.files || [])]; el.value = ''; if (!files.length) return;
+  if (files.some(isHtmlFile)) return doImportHtml(files);
+  const docs = files.filter(f => !isImgFile(f)); for (const f of docs) await doImport(f, null);
+};
+async function doImportHtml(files) {
+  const u = APP.ui.up;
+  try {
+    APP.ui.upProg = 'HTML 읽는 중'; closeSheet(); render();
+    const r = await importHtmlFiles(files, { ...u }, m => { APP.ui.upProg = m; const el = $('#upprog'); if (el) el.textContent = m; });
+    APP.ui.upProg = ''; APP.ui.up = { lang: 'auto', pageStart: '' };
+    const first = r.made.find(p => !p.parent) || r.made[0];
+    if (first && (!APP.st.cursor || !APP.papers[APP.st.cursor.pid] || APP.papers[APP.st.cursor.pid].del)) { const s = APP.text[first.id].s.find(isLesson); if (s) setCursor(first.id, s.id, 'first'); }
+    PREP.paused = false; APP.st.settings.auto = true; saveState(); PREP.until = 0; PREP.rl = 0; PREP.kick(); // add a file → it is analysed on its own
+    const miss = r.made.reduce((a, p) => a + (p.missing?.length || 0), 0);
+    toast([`${r.made.length}개 항목 추가 · 교재는 알아서 준비돼요`, miss ? `빠진 파일 ${miss}개` : ''].filter(Boolean).join(' · '));
+    if (first) { const s = APP.text[first.id].s.find(isLesson); if (s) setCursor(first.id, s.id, 'first'); go('read'); } else render();
+  } catch (e) { APP.ui.upProg = ''; console.error(e); toast(e?.message || 'HTML을 처리하지 못했습니다'); render(); }
+}
 ACT.importPaste = async () => { const t = APP.ui.up.paste || ''; if (t.trim().length < 20) { toast('원문을 붙여넣어 주세요'); return; } await doImport(null, t); };
 async function doImport(file, text) {
   const u = APP.ui.up;
@@ -141,7 +183,7 @@ async function doImport(file, text) {
     APP.ui.upProg = '원문 읽는 중'; closeSheet(); render();
     const p = await importPaper({ ...u, lang: u.lang }, file, text, m => { APP.ui.upProg = m; const el = $('#upprog'); if (el) el.textContent = m; });
     APP.ui.upProg = ''; APP.ui.up = { lang: 'auto', pageStart: '' };
-    if (!APP.st.cursor || !APP.papers[APP.st.cursor.pid] || APP.papers[APP.st.cursor.pid].del) { const s = APP.text[p.id].s.find(x => !x.x); if (s) setCursor(p.id, s.id, 'first'); }
+    if (!APP.st.cursor || !APP.papers[APP.st.cursor.pid] || APP.papers[APP.st.cursor.pid].del) { const s = APP.text[p.id].s.find(isLesson); if (s) setCursor(p.id, s.id, 'first'); }
     PREP.kick();
     toast(p.status === 'ready' ? `${APP.text[p.id].s.length}개 문장` : '텍스트를 추출하지 못했습니다');
     go('edit', { editPid: p.id, editPage: 0, editing: null });
@@ -156,21 +198,22 @@ VIEWS.edit = () => {
   const learned = EV.list.some(e => e.pid === pid && e.ty === 'interp');
   return `<section class="panel"><button class="btn sm line" data-act="nav" data-v="library">‹ 서재</button>
   <h2>원문 검토</h2><p class="lead">${esc(p.author)} · ${esc(p.title)}</p>
-  <div class="card"><p class="lab">판본 확인</p>${cm ? `<p>PDF 표지 정보: ${esc(cm.author || '')} · ${esc(cm.title || '')}<br>${esc(cm.source || '')}</p>${mism.length ? `<p class="warnc">입력한 정보와 표지가 다릅니다: ${mism.map(m => esc(m[0])).join(', ')} — 맞는 판본인지 확인하세요.</p>` : '<p class="good">입력한 정보와 표지가 일치합니다.</p>'}` : '<p class="mut">표지 정보 없음</p>'}
+  ${p.kind === 'html' ? `<div class="card"><p class="lab">출처</p><p>${esc(p.journal || 'HTML')}${p.pubinfo ? ' · ' + esc(p.pubinfo) : ''}</p>${p.url ? `<p class="mut sm">${esc(p.url)}</p>` : ''}${p.missing?.length ? `<p class="warnc">빠진 파일: ${p.missing.map(m => esc(m.label)).join(', ')}</p>` : ''}${(p.unplaced || []).length ? `<p class="warnc">본문에 각주 표시가 있지만 내용을 찾지 못한 각주: ${esc(p.unplaced.join(', '))}</p>` : ''}</div>` : ''}
+  <div class="card" ${p.kind === 'html' ? 'hidden' : ''}><p class="lab">판본 확인</p>${cm ? `<p>PDF 표지 정보: ${esc(cm.author || '')} · ${esc(cm.title || '')}<br>${esc(cm.source || '')}</p>${mism.length ? `<p class="warnc">입력한 정보와 표지가 다릅니다: ${mism.map(m => esc(m[0])).join(', ')} — 맞는 판본인지 확인하세요.</p>` : '<p class="good">입력한 정보와 표지가 일치합니다.</p>'}` : '<p class="mut">표지 정보 없음</p>'}
   <p class="mut sm">첫 문장: <span lang="${p.lang}">${esc(cleanT(T.s.find(x => !x.x)?.t || ''))}</span> (p.${esc(T.s.find(x => !x.x)?.p ?? '')})</p></div>
-  <p>${T.s.length}개 문장 · 본문 ${T.s.filter(x => !x.x).length}개 · 제외 ${T.s.filter(x => x.x).length}개 · 각주 ${F.notes.length}개 · 언어 ${esc(LANGS[p.lang]?.name || p.lang)}</p>
+  <p>${T.s.length}개 문장 · 본문 ${T.s.filter(x => !x.x && !x.f).length}개 · ${p.kind === 'html' ? `각주 문장 ${T.s.filter(x => !x.x && x.f).length}개 (각주 ${new Set(T.s.filter(x => x.f).map(x => x.f)).size}개)` : `각주 ${F.notes.length}개`} · 제외 ${T.s.filter(x => x.x).length}개 · 그림·표 ${(F.blocks || []).length}개 · 언어 ${esc(LANGS[p.lang]?.name || p.lang)}</p>
   ${p.scanned?.length ? `<div class="card warnbox"><p class="lab">OCR이 필요한 스캔 페이지</p><p>${p.scanned.map(sc => `PDF ${sc.n}쪽(p.${sc.p}) <button class="btn sm" data-act="ocr" data-n="${sc.n}" data-pg="${sc.p}">AI로 판독</button>`).join(' ')}</p><p class="mut sm">판독 결과는 원본과 대조하세요.</p>${liveBox('ocr')}</div>` : ''}
   ${learned ? '' : ''}
   <details><summary>논문 정보 수정</summary><div class="form2">${['author', 'title', 'titleKo', 'year', 'journal', 'vol', 'pages', 'doi', 'pageStart'].map(k => `<label><span>${{ author: '저자', title: '원제', titleKo: '한국어 제목', year: '연도', journal: '학술지', vol: '권호', pages: '페이지', doi: 'DOI', pageStart: '첫 쪽 번호' }[k]}</span><input data-in="pmeta" data-k="${k}" value="${esc(p[k] || '')}"></label>`).join('')}
   <label><span>언어</span><select data-in="pmeta" data-k="lang">${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${p.lang === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label></div></details>
-  <details><summary>머리말·꼬리말로 분리된 줄 (${F.heads.length})</summary><pre class="small">${esc(F.heads.join('\n'))}</pre></details>
-  <details><summary>각주 (${F.notes.length})</summary><textarea id="fnbox" rows="8">${esc(F.notes.map(n => `[p.${n.p}] ${n.n} ${n.t}`).join('\n'))}</textarea><button class="btn sm" data-act="saveFn">각주 저장</button></details>
+  ${p.kind === 'html' ? '' : `<details><summary>머리말·꼬리말로 분리된 줄 (${F.heads.length})</summary><pre class="small">${esc(F.heads.join('\n'))}</pre></details>
+  <details><summary>각주 (${F.notes.length})</summary><textarea id="fnbox" rows="8">${esc(F.notes.map(n => `[p.${n.p}] ${n.n} ${n.t}`).join('\n'))}</textarea><button class="btn sm" data-act="saveFn">각주 저장</button></details>`}
   <details><summary>참고문헌</summary><textarea id="refbox" rows="5">${esc(F.refs || '')}</textarea><button class="btn sm" data-act="saveRefs">저장</button></details>
-  <details><summary>전체 텍스트를 직접 고치고 다시 문장 분리</summary><p class="mut sm">[[p.쪽]] = 쪽 번호, 빈 줄 = 문단</p><textarea id="rawbox" rows="14" lang="${p.lang}">${esc(buildRaw(T.s))}</textarea><button class="btn" data-act="resplit">이 텍스트로 다시 분리</button></details>
+  ${p.kind === 'html' ? '' : `<details><summary>전체 텍스트를 직접 고치고 다시 문장 분리</summary><p class="mut sm">[[p.쪽]] = 쪽 번호, 빈 줄 = 문단</p><textarea id="rawbox" rows="14" lang="${p.lang}">${esc(buildRaw(T.s))}</textarea><button class="btn" data-act="resplit">이 텍스트로 다시 분리</button></details>`}
   </section>
   <section class="panel"><h3>문장 목록</h3><p class="mut sm">문장을 눌러 고치기 · || 로 나누기</p>
   <ol class="slist" start="${pg * per + 1}">${T.s.slice(pg * per, pg * per + per).map((s, k) => { const i = pg * per + k; return `<li class="${s.x ? 'excl' : ''}">${APP.ui.editing === s.id ? `<textarea id="ed-${s.id}" lang="${p.lang}" rows="3">${esc(s.t)}</textarea><div class="row"><button class="btn sm" data-act="edSave" data-i="${i}">저장</button><button class="btn sm line" data-act="edCancel">취소</button></div>` : `<p lang="${p.lang}" data-act="edOpen" data-sid="${s.id}" role="button" tabindex="0">${esc(s.t)}</p>`}
-    <div class="srow"><span class="mut sm">p.${esc(s.p)} · 문단 ${s.a + 1}${s.x ? ' · 본문 아님' : ''}</span><button class="btn xs line" data-act="edMerge" data-i="${i}" ${i < T.s.length - 1 ? '' : 'disabled'}>다음과 합치기</button><button class="btn xs line" data-act="edX" data-i="${i}">${s.x ? '본문으로' : '본문 아님'}</button></div></li>`; }).join('')}</ol>
+    <div class="srow"><span class="mut sm">${s.f ? `<b>각주 ${esc(s.f)}</b> · ` : ''}${locOf(p, s)}${s.f ? '' : ` · 문단 ${s.a + 1}`}${s.x ? ' · 본문 아님' : ''}</span><button class="btn xs line" data-act="edMerge" data-i="${i}" ${i < T.s.length - 1 ? '' : 'disabled'}>다음과 합치기</button><button class="btn xs line" data-act="edX" data-i="${i}">${s.x ? '본문으로' : '본문 아님'}</button></div></li>`; }).join('')}</ol>
   <div class="row"><button class="btn sm line" data-act="edPage" data-d="-1" ${pg ? '' : 'disabled'}>이전</button><span>${pg + 1}/${pages}</span><button class="btn sm line" data-act="edPage" data-d="1" ${pg < pages - 1 ? '' : 'disabled'}>다음</button></div>
   <div class="row"><button class="btn go" data-act="openPaper" data-p="${pid}">확인 완료 — 강독 시작</button></div></section>`;
 };
@@ -181,10 +224,10 @@ ACT.edCancel = () => { APP.ui.editing = null; render(); };
 ACT.edSave = el => {
   const pid = APP.ui.editPid; const T = APP.text[pid]; const i = Number(el.dataset.i); const s = T.s[i]; const v = $('#ed-' + s.id).value;
   const parts = v.split('||').map(z => normLine(z)).filter(Boolean); if (!parts.length) { toast('빈 문장은 저장할 수 없습니다'); return; }
-  s.t = parts[0]; const extra = parts.slice(1).map(t => ({ id: 's' + Math.random().toString(36).slice(2, 8), t, p: s.p, a: s.a, ...(s.x ? { x: 1 } : {}) }));
+  if (parts[0] !== s.t) delete s.fmt; s.t = parts[0]; const extra = parts.slice(1).map(t => ({ id: 's' + Math.random().toString(36).slice(2, 8), t, p: s.p, a: s.a, ...(s.h != null ? { h: s.h } : {}), ...(s.f ? { f: s.f, fo: s.fo } : {}), ...(s.x ? { x: 1 } : {}) }));
   T.s.splice(i + 1, 0, ...extra); APP.ui.editing = null; saveText(pid); PREP.kick(); render();
 };
-ACT.edMerge = el => { const pid = APP.ui.editPid; const T = APP.text[pid]; const i = Number(el.dataset.i); const a = T.s[i], b = T.s[i + 1]; a.t = a.t + ' ' + b.t; T.s.splice(i + 1, 1); saveText(pid); PREP.kick(); render(); };
+ACT.edMerge = el => { const pid = APP.ui.editPid; const T = APP.text[pid]; const i = Number(el.dataset.i); const a = T.s[i], b = T.s[i + 1]; if ((a.f || '') !== (b.f || '')) { toast('본문과 각주는 합칠 수 없습니다'); return; } delete a.fmt; a.t = a.t + ' ' + b.t; T.s.splice(i + 1, 1); saveText(pid); PREP.kick(); render(); };
 ACT.edX = el => { const pid = APP.ui.editPid; const T = APP.text[pid]; const s = T.s[Number(el.dataset.i)]; if (s.x) delete s.x; else s.x = 1; saveText(pid); render(); };
 ACT.saveFn = () => { const pid = APP.ui.editPid; const lines = $('#fnbox').value.split('\n').map(l => l.match(/^\[p\.?\s*(\d+)\]\s*(\S+)\s+(.*)$/)).filter(Boolean); APP.fn[pid].notes = lines.map(m => ({ p: Number(m[1]), n: m[2], t: m[3] })); saveText(pid); toast('각주를 저장했습니다'); };
 ACT.saveRefs = () => { const pid = APP.ui.editPid; APP.fn[pid].refs = $('#refbox').value; saveText(pid); toast('저장했습니다'); };
@@ -476,7 +519,7 @@ function rApply() {
 /* ---------- exam after finishing a paper ---------- */
 VIEWS.exam = () => {
   const pid = APP.ui.examPid; const p = APP.papers[pid]; const T = APP.text[pid]; if (!p || !T) return VIEWS.library();
-  const lessons = T.s.filter(x => !x.x); const done = doneSids(pid); const st = paperStats(p);
+  const lessons = T.s.filter(isLesson); const done = doneSids(pid); const st = paperStats(p);
   if (!APP.ui.examQ || APP.ui.examQ.pid !== pid) {
     const helpOf = sid => { const e = EV.list.filter(z => z.ty === 'done' && z.sid === sid).pop(); return e ? (e.help?.hints || 0) + (e.help?.taught || 0) + (e.help?.unk || 0) : 0; };
     const key = lessons.filter(s => done.has(s.id)).sort((a, b) => helpOf(b.id) - helpOf(a.id)).slice(0, 5);

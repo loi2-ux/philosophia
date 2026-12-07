@@ -45,10 +45,12 @@ const liveBox = key => APP.ui.live?.[key] ? `<div class="busy"><span class="spin
 /* ---------- prompt helpers ---------- */
 function paperLine(p) { return `${p.author || '저자 미상'}, "${p.title || '제목 미상'}"${p.year ? ' (' + p.year + ')' : ''}${p.journal ? ', ' + p.journal : ''}`; }
 function ctxOf(pid, sid, before = 2, after = 1) {
-  const T = APP.text[pid]; const i = T.idx.get(sid); const prev = [], next = [];
-  for (let j = i - 1; j >= 0 && prev.length < before; j--) if (!T.s[j].x) prev.unshift(cleanT(T.s[j].t));
-  for (let j = i + 1; j < T.s.length && next.length < after; j++) if (!T.s[j].x) next.push(cleanT(T.s[j].t));
-  return { prev: prev.join(' '), next: next.join(' ') };
+  const T = APP.text[pid]; const i = T.idx.get(sid); const prev = [], next = []; const cur = T.s[i];
+  // a footnote is read with its own sentences and the sentence that cites it; main text skips footnotes
+  const same = z => !z.x && (cur.f ? (z.f === cur.f || z.id === cur.fo) : !z.f);
+  for (let j = i - 1; j >= 0 && prev.length < before; j--) if (same(T.s[j])) prev.unshift(cleanT(T.s[j].t));
+  for (let j = i + 1; j < T.s.length && next.length < after; j++) if (same(T.s[j])) next.push(cleanT(T.s[j].t));
+  return { prev: (cur.f ? `[각주 ${cur.f} — 본문 문장에 달린 각주] ` : '') + prev.join(' '), next: next.join(' ') };
 }
 const numbered = t => wordToks(t).map((w, i) => `${i}: ${w}`).join(' | ');
 const fullKey = (lang, k) => { k = String(k || '').trim(); if (!k) return ''; if (/^[vg]:(en|fr|de):/.test(k)) return k; if (k.startsWith('v:')) return 'v:' + lang + ':' + k.slice(2).toLowerCase(); if (k.startsWith('g:')) return 'g:' + lang + ':' + k.slice(2).toLowerCase(); return 'g:' + lang + ':' + k.toLowerCase(); };
@@ -145,10 +147,11 @@ async function taskL(lang, key, name, sample) {
 {"name":"","level":1,"cat":"","def":"","why":"","how":"","ex":[{"t":"매우 쉬운 예문","ko":"번역","struct":"예문 구조 설명"}],"try":{"t":"학습자가 직접 다뤄 볼 쉬운 예문","q":"질문","options":["","",""],"answer":0,"explain":""},
 "alt":{"explain":"다른 각도의 더 쉬운 설명","ex":[{"t":"","ko":""}]},
 "prereq":[{"key":"","name":""}],"related":[{"key":"","name":""}],
+"faq":[{"q":"학습자가 물을 법한 질문","a":"짧은 답"}],
 "check":[{"q":"새 예문을 쓴 객관식 확인 질문","options":["","","",""],"answer":0,"explain":""}],
 "drills":[{"type":"blank|error|transform|interp|find","q":"","answer":"","accept":[""],"explain":""}],
 "unsure":[]}
-ex는 3개, check는 서로 다른 새 예문으로 3개, drills는 4개.`);
+ex는 3개, check는 서로 다른 새 예문으로 3개, drills는 4개, faq는 3개.`);
   const g = APP.gram[key] = { key, lang, ...r, name: r.name || name, prereq: (r.prereq || []).map(x => ({ key: gramKey(lang, x.key), name: x.name })).filter(x => x.key !== key), related: (r.related || []).map(x => ({ key: gramKey(lang, x.key), name: x.name })), u: now() };
   save('gram', key, g);
 }
@@ -170,10 +173,14 @@ async function taskT(p, s) {
 - diag는 학습자의 최초 해석에서 무엇을 모르는지 찾는 짧은 진단 질문이다. 한 질문은 한 가지만 묻는다. 주어 찾기·동사 찾기는 kind "pick"(answer는 정답 토큰 번호 배열), 나머지는 kind "mc"(answer는 보기 번호). 이 문장에 해당하는 것만 4~7개.
 - hints는 정답을 점점 더 드러내는 5단계: 1 핵심 구조, 2 단어 의미, 3 문법, 4 구문별 해석, 5 최종 기준 번역.
 - 표현이 달라도 의미와 문법 관계가 맞으면 정답으로 인정한다.
+- points마다 kw: 학습자의 한국어 해석에 그 의미가 들어 있는지 기기가 단어 비교로 판단할 핵심어 묶음. 묶음 하나는 같은 뜻의 여러 표현(예: ["인간","사람"]). 조사·어미를 뺀 짧은 어간으로 1~3묶음.
+- errors마다 sig: 그 오류를 범한 한국어 해석에 나타날 표현 묶음(kw와 같은 방식). 판별이 어려우면 빈 배열.
+- faq: 학습자가 이 문장에서 물을 법한 "왜 이렇게 해석하나요?" 질문과 짧은 답 2~3개(정답 번역 문장을 통째로 쓰지 않는다).
 형식:
 {"trans":{"literal":"어순을 최대한 보존한 직역","natural":"자연스러운 한국어 번역","academic":"철학 용어를 고려한 학술적 번역","termNote":"주요 용어 번역 근거"},
-"points":[{"span":"원문 구간","meaning":"해석에 꼭 들어가야 할 의미","keys":[]}],
-"errors":[{"id":"e1","type":"word|pos|infl|grammar|subj-verb|obj-comp|modifier|conj|clause|logic|term","desc":"예상 오류","wrong":"그 오류를 범한 해석 예","keys":[]}],
+"points":[{"span":"원문 구간","meaning":"해석에 꼭 들어가야 할 의미","kw":[["",""]],"keys":[]}],
+"errors":[{"id":"e1","type":"word|pos|infl|grammar|subj-verb|obj-comp|modifier|conj|clause|logic|term","desc":"예상 오류","cause":"원인(부족한 어휘·문법 지식)","wrong":"그 오류를 범한 해석 예","sig":[[""]],"keys":[]}],
+"faq":[{"q":"","a":""}],
 "diag":[{"id":"d1","kind":"mc","q":"","options":["",""],"answer":0,"keys":[],"onWrong":"e1","why":"이 질문으로 확인하는 것"}],
 "hints":["","","","",""],
 "accept":"정답으로 인정할 범위",
@@ -207,7 +214,7 @@ async function taskP(p, s) {
   const m = matOf(p.id, s.id); const T = APP.text[p.id]; const i = T.idx.get(s.id);
   const c = ctxOf(p.id, s.id, 5, 3); const o = APP.outline[p.id];
   const part = (o?.parts || []).find(x => i >= x.from && i <= x.to);
-  const lessons = T.s.filter(x => !x.x); const pos = lessons.findIndex(x => x.id === s.id) + 1;
+  const lessons = T.s.filter(x => !x.x && !x.f); const pos = lessons.findIndex(x => x.id === s.id) + 1;
   const r = await aiCall(`과제: 철학적 독해 자료
 논문: ${paperLine(p)}
 논문 전체 논지(앱이 앞서 정리한 것, 불확실할 수 있음): ${o?.thesis || '(미정리)'}
@@ -215,11 +222,12 @@ async function taskP(p, s) {
 앞 문장들: ${c.prev || '(없음)'}
 현재 문장: ${cleanT(s.t)}
 뒤 문장들: ${c.next || '(없음)'}
-위치: 본문 ${lessons.length}문장 중 ${pos}번째, p.${s.p}
+위치: ${s.f ? `각주 ${s.f} (본문 ${lessons.findIndex(x => x.id === s.fo) + 1}번째 문장에 달린 각주)` : `본문 ${lessons.length}문장 중 ${pos}번째`}, ${locOf(p, s)}
 규칙:
 - says(저자가 실제로 말하는 것)는 이 문장과 주어진 문맥에만 근거한다.
 - 원문에 직접 나오지 않는 해석·평가·연결은 interp, history, relations, critiques에 쓰고 해석임을 분명히 한다.
-- 후대 저작(예: 롤스의 『정의론』 1971, 『공정으로서의 정의: 재서술』 2001)의 개념을 이 논문에 소급하지 않는다. 비교가 필요하면 "후대 저작에서는"이라고 구분한다.
+- 이 글보다 나중에 나온 저작의 개념을 이 글에 소급하지 않는다. 비교가 필요하면 "후대 저작에서는"이라고 구분한다.
+- 백과사전 항목(SEP 등)이면 "저자"는 항목 집필자이고, 항목이 소개하는 철학자의 주장과 집필자 자신의 평가를 구분한다.
 - 단순한 연결 문장이나 보충 설명이면 depth를 "light"로 하고 짧게 쓴다.
 - role은 다음 중 하나: ${ROLE_TYPES.join(', ')}.
 형식:
@@ -230,7 +238,7 @@ async function taskOutline(p, k) {
   const T = APP.text[p.id]; const n = T.s.length; const C = 70; const from = k * C, to = Math.min(n - 1, from + C - 1);
   const o = APP.outline[p.id] || (APP.outline[p.id] = { pid: p.id, parts: [], chunksDone: [], u: 0 });
   if (k < Math.ceil(n / C)) {
-    const lines = []; for (let i = from; i <= to; i++) if (!T.s[i].x) lines.push(`[${i}] (p.${T.s[i].p}) ${cleanT(T.s[i].t)}`);
+    const lines = []; for (let i = from; i <= to; i++) if (!T.s[i].x) lines.push(`[${i}] (${T.s[i].f ? '각주 ' + T.s[i].f : locOf(p, T.s[i])}) ${cleanT(T.s[i].t)}`);
     const r = await aiCall(`과제: 논문 논증 구조 파악 (${k + 1}/${Math.ceil(n / C)} 구간)
 논문: ${paperLine(p)}
 이 구간의 문장들([번호]):
@@ -255,7 +263,7 @@ const PREP = {
   state: '', cur: null, until: 0, rl: 0, paused: false, running: false, fails: {}, doneN: 0, lastErr: '',
   label() {
     if (!APP.cap.sample) return 'AI 분석 불가';
-    return { running: '교재 준비 중', idle: '교재 준비 완료', paused: '자동 분석 일시정지', offline: '인터넷 연결 대기', hidden: '앱 비활성 — 일시정지', limited: '사용량 제한 — 일시정지', denied: 'Claude 사용 미허용', '': '' }[this.state] ?? '';
+    return { running: '교재 준비 중', idle: '교재 준비 완료', paused: '자동 분석 일시정지', offline: '인터넷 연결 대기', hidden: '앱 비활성 — 일시정지', limited: '사용량 제한 — 일시정지', denied: 'Claude 사용 미허용', full: '저장 공간 가득 참 — 분석 멈춤', '': '' }[this.state] ?? '';
   },
   detail() {
     if (this.state === 'running' && this.cur) return this.cur.desc;
@@ -274,7 +282,7 @@ const PREP = {
     const ps = Object.values(APP.papers).filter(p => p.status === 'ready' && !p.del).sort((a, b) => (b.id === cur?.pid) - (a.id === cur?.pid) || (a.added || 0) - (b.added || 0));
     for (const p of ps) {
       await loadPaperData(p.id); const T = APP.text[p.id]; if (!T.s.length) continue;
-      const lessons = T.s.filter(x => !x.x);
+      const lessons = T.s.filter(isLesson);
       let startI = 0; if (cur?.pid === p.id) startI = Math.max(0, lessons.findIndex(x => x.id === cur.sid));
       const order = lessons.slice(startI).concat(lessons.slice(0, startI));
       const o = APP.outline[p.id]; const nChunks = Math.ceil(T.s.length / 70);
@@ -284,12 +292,11 @@ const PREP = {
         for (const part of ['W', 'G']) if (!partDone(m, part, s)) { const t = { kind: part, pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} ${part === 'W' ? '어휘 분석' : '문법·구조 분석'}` }; if (this.canTry(t)) return t; }
         const lt = this.lessonTask(p, m); if (lt) return lt;
         if (!partDone(m, 'T', s)) { const t = { kind: 'T', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 진단 자료·기준 번역` }; if (this.canTry(t)) return t; }
-        if (w >= 2 || !o?.complete) {
-          if (!o?.complete) { for (let k = 0; k <= nChunks; k++) { if (k < nChunks && o?.chunksDone?.includes(k)) continue; if (k === nChunks && (o?.chunksDone?.length || 0) < nChunks) break; const t = { kind: 'O', pid: p.id, k, desc: `${p.title || '논문'} · 논증 구조 파악 ${Math.min(k + 1, nChunks)}/${nChunks}` }; if (this.canTry(t)) return t; } }
-        }
-        if (!partDone(m, 'X', s)) { const t = { kind: 'X', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 확인 문제·응용 예문` }; if (this.canTry(t)) return t; }
-        if (o?.complete && !partDone(m, 'P', s)) { const t = { kind: 'P', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 철학적 해설` }; if (this.canTry(t)) return t; }
+        const ci = Math.floor(T.idx.get(s.id) / 70);
+        if (!(o?.chunksDone || []).includes(ci)) { const t = { kind: 'O', pid: p.id, k: ci, desc: `${p.title || '논문'} · 논증 구조 파악 (${ci + 1}/${nChunks} 구간)` }; if (this.canTry(t)) return t; }
+        if ((o?.chunksDone || []).includes(ci) && !partDone(m, 'P', s)) { const t = { kind: 'P', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 철학적 해설` }; if (this.canTry(t)) return t; }
       }
+      if (o && !o.complete && (o.chunksDone || []).length >= nChunks) { const t = { kind: 'O', pid: p.id, k: nChunks, desc: `${p.title || '논문'} · 전체 논지 정리` }; if (this.canTry(t)) return t; }
     }
     return null;
   },
@@ -324,6 +331,7 @@ const PREP = {
         if (!navigator.onLine) { this.state = 'offline'; break; }
         if (document.visibilityState !== 'visible') { this.state = 'hidden'; break; }
         if (this.until > now()) { this.state = 'limited'; break; }
+        if (WQ.full) { this.state = 'full'; break; }
         if (AI.busy) { await sleep(1500); continue; }
         const t = await this.next(); if (!t) { this.state = 'idle'; break; }
         this.state = 'running'; this.cur = t; headerStatus(); prepUI();

@@ -61,22 +61,28 @@ function idbStore() {
     };
   });
 }
+/* the cloud database does not take arrays directly inside arrays (formatting ranges, keyword groups): wrap them */
+const dbEnc = v => Array.isArray(v) ? v.map(x => Array.isArray(x) ? { __a: dbEnc(x) } : dbEnc(x)) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dbEnc(x)])) : v;
+const dbDec = v => Array.isArray(v) ? v.map(dbDec) : (v && typeof v === 'object') ? (Object.keys(v).length === 1 && Array.isArray(v.__a) ? v.__a.map(dbDec) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, dbDec(x)]))) : v;
 function dbStore(db, userId) {
   const base = c => db.doc(`data/users/${userId}/${c}`).collection('c');
+  // pages shrink when a result is too large in bytes (long texts), then grow back
   const page = async q0 => {
-    const out = []; let last = null;
-    for (let g = 0; g < 300; g++) {
+    const out = []; let last = null; let lim = 200;
+    for (let g = 0; g < 3000; g++) {
       let q = q0; if (last !== null) q = q.where('k', '>', last);
-      const s = await q.orderBy('k').limit(200).get();
-      s.docs.forEach(d => out.push(clone(d.data())));
-      if (s.size < 200) break; last = s.docs[s.size - 1].data().k;
+      let s;
+      try { s = await q.orderBy('k').limit(lim).get(); }
+      catch (e) { if (lim > 1 && /too large|fewer documents|size/i.test(String(e?.message || e?.code || e))) { lim = Math.max(1, Math.floor(lim / 4)); continue; } throw e; }
+      s.docs.forEach(d => out.push(dbDec(clone(d.data()))));
+      if (s.size < lim) break; last = s.docs[s.size - 1].data().k; if (lim < 200) lim = Math.min(200, lim * 2);
     }
     return out;
   };
   return {
     kind: 'db',
-    async get(c, id) { const s = await base(c).doc(seg(id)).get(); return s.exists ? clone(s.data()) : null; },
-    put(c, id, o) { return base(c).doc(seg(id)).set({ ...o, k: seg(id) }); },
+    async get(c, id) { const s = await base(c).doc(seg(id)).get(); return s.exists ? dbDec(clone(s.data())) : null; },
+    put(c, id, o) { return base(c).doc(seg(id)).set({ ...dbEnc(o), k: seg(id) }); },
     del(c, id) { return base(c).doc(seg(id)).delete(); },
     all(c) { return page(base(c)); },
     where(c, f, v) { return page(base(c).where(f, '==', v)); }
@@ -101,6 +107,7 @@ async function doWrite(v, retry) {
   try { v.del ? await STORE.del(v.c, v.id) : await STORE.put(v.c, v.id, v.o); WQ.err = ''; }
   catch (e) {
     if (!retry && (e?.code === 'unavailable' || e?.code === 'resource_exhausted')) { await sleep(800 + Math.random() * 1200); return doWrite(v, 1); }
+    if (e?.code === 'quota_exceeded') WQ.full = true;
     WQ.err = e?.code === 'quota_exceeded' ? '저장 공간이 가득 찼습니다. 백업 후 오래된 논문을 정리해 주세요.' : (e?.message || '저장 실패');
     if (typeof toast === 'function') toast('저장 실패: ' + WQ.err);
   }
@@ -213,7 +220,7 @@ const LIG = { 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬀ': 'ff', 'ﬃ': 'ffi', 'ﬄ': 'ffl',
 const normLine = s => String(s).replace(/[ﬁﬂﬀﬃﬄﬅﬆ]/g, c => LIG[c]).replace(/­/g, '').replace(/[ -​ ]/g, ' ').replace(/\s+/g, ' ').trim();
 const cleanT = t => String(t).replace(/⟦[^⟧]{1,4}⟧/g, '').replace(/\s+([,.;:!?])/g, '$1').replace(/\s+/g, ' ').trim();
 const ABBR = {
-  en: 'mr mrs ms dr prof st vs etc e.g i.e cf viz ibid op cit p pp vol vols no nos ch chap sec ed eds trans esp ff fig al jr sr co inc ltd n nn ca cp art',
+  en: 'mr mrs ms dr prof st vs etc e.g i.e cf viz ibid op cit p pp vol vols no nos ch chs chap sec sect ed eds trans esp ff fig figs al jr sr co inc ltd n nn ca cp art repr rev resp approx fn fns eq eqs bk bks pt pts para paras univ dept assoc thm def prop cor lem ax ms mss fol u.s u.k ph.d b.a m.a d.phil a.d b.c fl',
   fr: 'm mm mme mlle p pp cf etc ex éd trad chap vol t art op cit ibid n° env',
   de: 'z.b d.h u.a usw vgl s ff bzw ca dr prof nr hrsg bd evtl ggf u.ä o.ä bspw sog'
 };
@@ -404,15 +411,47 @@ async function speak(text, lang, opts = {}) {
 function pauseSpeech() { try { const set = APP?.st?.settings || {}; if (set.engine === 'claude' && SPEECH.claude) SPEECH.claude.pause(); else speechSynthesis.pause(); } catch (e) {} }
 function resumeSpeech() { try { const set = APP?.st?.settings || {}; if (set.engine === 'claude' && SPEECH.claude) SPEECH.claude.resume(); else speechSynthesis.resume(); } catch (e) {} }
 
+
+/* ---------- footnotes the learner chose to skip (events, so they merge between devices) ---------- */
+const FNSK = { n: -1, set: new Set() };
+function fnSkipSet() {
+  if (FNSK.n === EV.list.length) return FNSK.set;
+  const m = new Map(); for (const e of EV.list) if (e.ty === 'fnskip') for (const sid of e.sids || []) m.set(sid, !!e.on);
+  FNSK.set = new Set([...m].filter(([, v]) => v).map(([k]) => k)); FNSK.n = EV.list.length; return FNSK.set;
+}
+const isLesson = s => !s.x && !fnSkipSet().has(s.id);
+
+/* ---------- on-device comparison of a Korean interpretation with the prepared meaning points ---------- */
+const KO_TAIL = /(으로서|으로써|에게서|에서는|에서도|이라는|이라고|라는|라고|으로는|으로|에서|에게|까지|부터|처럼|보다|이라|이며|이고|하고|하는|하며|한다|된다|이다|있다|없다|와|과|은|는|이|가|을|를|에|의|도|만|로|며|고|다|함|됨|적)$/;
+const KO_STOP = new Set(['것', '수', '등', '때', '중', '및', '또는', '그', '이', '저', '그것', '이것', '하다', '되다', '있다', '없다', '이다', '같다', '대한', '대해', '위한', '통해', '따라', '때문']);
+const koNorm = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const koStem = w => { let x = w; for (let i = 0; i < 2 && x.length > 2; i++) { const y = x.replace(KO_TAIL, ''); if (y === x || y.length < 1) break; x = y; } return x; };
+function kwGroups(point) {
+  if (Array.isArray(point.kw) && point.kw.length) return point.kw.map(g => (Array.isArray(g) ? g : [g]).flatMap(x => String(x).split('|')).map(x => x.trim()).filter(Boolean)).filter(g => g.length);
+  return [...new Set(koNorm(point.meaning).split(' ').map(koStem).filter(w => w.length >= 2 && !KO_STOP.has(w)))].slice(0, 5).map(w => [w]);
+}
+function kwHit(text, alts) {
+  const flat = koNorm(text).replace(/\s+/g, '');
+  const pre = w => /^[가-힣]/.test(w) ? w.slice(0, 2) : w;
+  return alts.some(a => { const st = koNorm(a).split(' ').map(koStem).filter(Boolean); return st.length && st.every(w => flat.includes(pre(w))); });
+}
+function autoMatch(text, points = [], errors = []) {
+  const hits = [], miss = [], flagged = [];
+  if (!String(text || '').trim()) return { hits, miss: points.map((_, i) => i), flagged, empty: true };
+  points.forEach((p, i) => { const G = kwGroups(p); if (!G.length) return; const n = G.filter(g => kwHit(text, g)).length; (n >= Math.ceil(G.length * 2 / 3) ? hits : miss).push(i); });
+  errors.forEach(e => { const S = (e.sig || []).map(g => (Array.isArray(g) ? g : [g]).flatMap(x => String(x).split('|')).filter(Boolean)); if (S.length && S.every(g => kwHit(text, g))) flagged.push(e.id); });
+  return { hits, miss, flagged };
+}
+
 /* ---------- sync packs: two-way, merge without overwrite or deletion ---------- */
-const SYNC_COLLS = ['papers', 'text', 'fn', 'mat', 'lex', 'gram', 'outline', 'notes'];
+const SYNC_COLLS = ['papers', 'text', 'fn', 'mat', 'lex', 'gram', 'outline', 'notes', 'asset'];
 async function buildPack(opts = {}) {
   const since = opts.since || 0, pid = opts.pid || null;
   const data = {};
   for (const c of SYNC_COLLS) {
     let rows = await STORE.all(c);
     rows = rows.filter(r => (r.u || 0) > since);
-    if (pid) rows = rows.filter(r => c === 'papers' ? r.id === pid : (c === 'text' || c === 'mat') ? r.pid === pid : (c === 'fn' || c === 'outline') ? r.pid === pid : c === 'notes' ? r.pid === pid : true);
+    if (pid) rows = rows.filter(r => c === 'papers' ? r.id === pid : (c === 'text' || c === 'mat') ? r.pid === pid : (c === 'fn' || c === 'outline' || c === 'asset') ? r.pid === pid : c === 'notes' ? r.pid === pid : true);
     data[c] = rows.map(r => { const o = clone(r); delete o.k; return o; });
   }
   data.events = EV.list.filter(e => e.t > since || (e.imp || 0) > since).map(e => { const o = { ...e }; delete o.imp; return o; });

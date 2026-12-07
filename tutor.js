@@ -8,8 +8,14 @@ function LC() {
   const c = APP.st.cursor; if (!c) return null;
   const p = APP.papers[c.pid], T = APP.text[c.pid]; if (!p || !T) return null;
   let i = T.idx.get(c.sid); if (i == null) { const f = T.s.findIndex(x => !x.x); if (f < 0) return null; i = f; c.sid = T.s[f].id; }
-  const s = T.s[i]; const lessons = T.s.filter(x => !x.x);
-  return { c, p, T, s, i, lessons, pos: lessons.indexOf(s), m: APP.mat[p.id + '_' + s.id], ses: c.ses, lang: p.lang };
+  const s = T.s[i]; const lessons = T.s.filter(isLesson);
+  let prevL = null, nextL = null; for (let j = i - 1; j >= 0; j--) if (isLesson(T.s[j])) { prevL = T.s[j]; break; } for (let j = i + 1; j < T.s.length; j++) if (isLesson(T.s[j])) { nextL = T.s[j]; break; }
+  return { c, p, T, s, i, lessons, pos: lessons.indexOf(s), prevL, nextL, m: APP.mat[p.id + '_' + s.id], ses: c.ses, lang: p.lang };
+}
+/* where a sentence sits: page for PDFs, section for HTML; and its place among main-text or footnote sentences */
+function whereOf(x) {
+  if (x.s.f) { const ns = x.T.s.filter(z => z.f === x.s.f && z.fo === x.s.fo); return `각주 ${x.s.f} · ${ns.indexOf(x.s) + 1}/${ns.length}`; }
+  const main = x.lessons.filter(z => !z.f); return `본문 ${main.indexOf(x.s) + 1}/${main.length}`;
 }
 function ensureSession(x) { if (!x.c.ses || sesEv(x.s.id, x.c.ses, 'done').length || sesEv(x.s.id, x.c.ses, 'skipS').length) { x.c.ses = uid('ses'); x.ses = x.c.ses; saveState(); } }
 const sesEv = (sid, ses, ty) => (EV.bySid[sid] || []).filter(e => e.ses === ses && (!ty || e.ty === ty));
@@ -27,15 +33,19 @@ function spanIdx(t, span) {
   const b = a + span.length; const r = new Set(); out.forEach(([s, e], k) => { if (s < b && e > a) r.add(k); }); return r;
 }
 function sentHTML(x, o = {}) {
-  const mk = o.marks || {}; const known = o.showKnown;
+  const mk = o.marks || {}; const known = o.showKnown; const F = x.s.fmt || []; let off = 0;
+  const wrap = (a, b, h) => { let out = h; for (const [p, q, tg] of F) if (p < b && q > a && tg !== 'math') { const t = { i: 'i', b: 'b', sup: 'sup', sub: 'sub', u: 'u', code: 'code' }[tg]; if (t) out = `<${t}>${out}</${t}>`; } return out; };
+  const inMath = (a, b) => F.some(([p, q, tg]) => tg === 'math' && p <= a && q >= b);
   return toks(x.s.t).map(t => {
-    if (t.k === 'p') return esc(t.v);
+    const a = off, b = off + (t.k === 'f' ? t.v.length + 2 : t.v.length); off = b;
+    if (t.k === 'p') return wrap(a, b, inMath(a, b) ? `<span class="math">${esc(t.v)}</span>` : esc(t.v));
     if (t.k === 'f') return `<sup class="fnm" data-act="fn" data-n="${esc(t.v)}" role="button" tabindex="0">${esc(t.v)}</sup>`;
+    if (inMath(a, b)) return `<span class="math">${esc(t.v)}</span>`;
     const i = t.i; const c = ['w'];
     if (mk.unk?.has(i)) c.push('m-unk'); if (mk.unsure?.has(i)) c.push('m-uns'); if (mk.subj?.has(i)) c.push('m-subj'); if (mk.verb?.has(i)) c.push('m-verb'); if (mk.pick?.has(i)) c.push('m-pick');
     if (o.hl?.has(i)) c.push('sp');
     if (known) { const k = tokKey(x, i); if (k && isSolid(knowledge(k))) c.push('kn'); }
-    return `<span class="${c.join(' ')}" data-act="tok" data-i="${i}" role="button" tabindex="0">${esc(t.v)}</span>`;
+    return wrap(a, b, `<span class="${c.join(' ')}" data-act="tok" data-i="${i}" role="button" tabindex="0">${esc(t.v)}</span>`);
   }).join('');
 }
 function playBtns(text, lang, label = '문장 듣기', cls = '') {
@@ -77,25 +87,51 @@ VIEWS.read = () => {
   const masked = st === 'dict' && !APP.ui.dictShow;
   const marks = st === 'first' ? marksOf(x) : APP.ui.pick ? { pick: new Set(APP.ui.pick.sel) } : (st === 'struct' && APP.ui.structShow) ? structMarks(x) : {};
   const hl = st === 'teach' ? (APP.ui.hlSpan ? spanIdx(x.s.t, APP.ui.hlSpan) : null) : null;
-  const prev = x.lessons[x.pos - 1], next = x.lessons[x.pos + 1];
-  return `<div class="read">
+  const prev = x.prevL, next = x.nextL; const skipped = x.s.f && fnSkipSet().has(x.s.id);
+  const solo = st === 'first' && !submitted; // first try happens entirely in the card; the stage panel appears after
+  return `<div class="read ${solo ? 'solo' : ''}">
   <section class="src">
-    <div class="srcbar"><span class="ptitle-sm">${esc([x.p.author, x.p.title].filter(Boolean).join(' · '))}</span><span>p.${esc(x.s.p)} · 문장 ${x.pos + 1}/${x.lessons.length}</span></div>
-    ${prev && st !== 'dict' ? `<p class="ctx" data-act="gotoS" data-sid="${prev.id}" role="button" tabindex="0">${esc(cleanT(prev.t))}</p>` : ''}
-    <div id="sent" class="sent ${masked ? 'masked' : ''} ${st === 'first' ? 'marking' : ''}" lang="${x.lang}">${sentHTML(x, { marks, hl, showKnown: submitted && st !== 'first' })}</div>
+    <div class="srchead"><h3 class="ptitle">${esc(x.p.title || x.p.author || '')}</h3><span class="srcmeta">${esc(whereOf(x))}${(APP.fn[x.p.id]?.toc || []).length ? ` · <button class="lnk" data-act="tocOpen" data-p="${x.p.id}">목차</button>` : ''} · <button class="lnk" data-act="noteQuick">노트</button></span></div>
+    ${x.s.f ? `<div class="fnbar ${skipped ? 'off' : ''}"><span><b>각주 ${esc(x.s.f)}</b>${skipped ? ' · 건너뜀' : ''}</span><span class="row" style="margin:0;gap:4px">${skipped ? `<button class="btn xs line" data-act="fnSkip" data-f="${esc(x.s.f)}" data-on="0">다시 포함</button>` : `<button class="btn xs line" data-act="fnSkip" data-f="${esc(x.s.f)}" data-on="1">이 각주 건너뛰기</button>`}<button class="btn xs ghost" data-act="fnBack">본문으로</button></span></div>` : ''}
+    ${blocksHTML(x, 'above')}
+    <div class="para" id="para" lang="${x.lang}">${paraSide(x, 'before', masked)}<span id="curmark" class="cur ${masked ? 'masked' : ''}">${esc(cleanT(x.s.t))}</span>${paraSide(x, 'after', masked)}
+      <div class="wcard" id="wcard">
+        <div id="sent" class="sent ${masked ? 'masked' : ''} ${st === 'first' ? 'marking' : ''}">${sentHTML(x, { marks, hl, showKnown: submitted && st !== 'first' })}</div>
+        <div class="ihead"><span>해석</span><span><button class="arrow" data-act="gotoS" data-sid="${prev?.id || ''}" ${prev ? '' : 'disabled'} aria-label="이전 문장">←</button><button class="arrow" data-act="gotoS" data-sid="${next?.id || ''}" ${next ? '' : 'disabled'} aria-label="다음 문장">→</button></span></div>
+        ${solo ? `<textarea id="interp1" data-in="draft" data-f="text" placeholder="나의 해석">${esc(draftOf(x).text)}</textarea>${firstTools(x)}` : `<p class="mine">${esc(firstText(x))}</p>`}
+      </div>
+    </div>
+    ${blocksHTML(x, 'below')}
     ${audioBar(x)}
     ${!ready ? `<p class="note">${IN_ARTIFACT ? `<span id="prepline">${esc(APP.ui.preparing || '자료 준비 중')}</span>` : '이 문장은 아직 자료가 없어요'}</p>` : ''}
-    <div class="row nav2">
-      <button class="btn sm line" data-act="gotoS" data-sid="${prev?.id || ''}" ${prev ? '' : 'disabled'}>‹ 이전 문장</button>
-      <button class="btn sm line" data-act="noteQuick">노트</button>
-      <button class="btn sm line" data-act="gotoS" data-sid="${next?.id || ''}" ${next ? '' : 'disabled'}>다음 문장 ›</button>
-    </div>
   </section>
-  <section class="lesson">
+  ${solo ? '' : `<section class="lesson">
     <nav class="stages scroll" aria-label="학습 단계">${STAGES.map(([k, n], j) => `<button class="stage ${k === st ? 'on' : ''} ${stageDone(x, k) ? 'ok' : ''}" data-act="stage" data-k="${k}"><b>${j + 1}</b>${n}</button>`).join('')}</nav>
     <div class="stagebody">${(STAGE_UI[st] || STAGE_UI.first)(x, firstEv)}</div>
-  </section></div>`;
+  </section>`}</div>`;
 };
+/* the rest of the paragraph around the current sentence: read part dark, unread part grey */
+function paraSide(x, side, masked) {
+  const mine = z => (z.f || '') === (x.s.f || ''); // footnote sentences sitting between are passed over
+  const out = [];
+  const step = (j, d) => { for (; j >= 0 && j < x.T.s.length; j += d) { const z = x.T.s[j]; if (!mine(z)) continue; if (z.a !== x.s.a) break; if (!z.x) d < 0 ? out.unshift(z) : out.push(z); } };
+  step(side === 'before' ? x.i - 1 : x.i + 1, side === 'before' ? -1 : 1);
+  const cut = side === 'before' ? out.slice(-4) : out.slice(0, 4); const more = out.length > cut.length;
+  const h = cut.map(z => `<span class="ps" data-act="gotoS" data-sid="${z.id}" role="button" tabindex="0">${esc(cleanT(z.t))}</span>`).join(' ');
+  if (!h) return '';
+  return side === 'before' ? `<span class="pb">${more ? '… ' : ''}${h} </span>` : `<span class="pa"> ${h}${more ? ' …' : ''}</span>`;
+}
+/* the working card floats just under the current sentence, over the faded text still to come */
+function placeCard() {
+  const p = document.getElementById('para'), c = document.getElementById('curmark'), w = document.getElementById('wcard'); if (!p || !c || !w) return;
+  const lh = parseFloat(getComputedStyle(p).lineHeight) || 32; const pr = p.getBoundingClientRect(); const rects = c.getClientRects(); const last = rects[rects.length - 1] || c.getBoundingClientRect();
+  let top = last.bottom - pr.top + lh * 0.45;
+  // leave the first faded line visible and start the card cleanly at the next line, not through the middle of it
+  const pa = p.querySelector('.pa'); if (pa) { const rs = [...pa.getClientRects()]; const l1 = rs[0]; const l2 = l1 && rs.find(r => r.top > l1.top + 4); if (l2) top = l2.top - pr.top - Math.max(0, (lh - l2.height) / 2) + 2; }
+  w.style.top = top + 'px'; p.style.minHeight = (top + w.offsetHeight + lh * 0.4) + 'px';
+}
+window.addEventListener('resize', () => placeCard());
+function firstText(x) { const f = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first'); return f ? (f.text || (f.giveup ? '(전혀 모르겠다고 답함)' : '(해석 없이 표시만 함)')) : ''; }
 function stageDone(x, k) {
   const has = ty => sesEv(x.s.id, x.ses, ty).length > 0;
   return { first: sesEv(x.s.id, x.ses, 'interp').some(e => e.kind === 'first'), diag: hasPlan(x), teach: hasPlan(x) && !curTeachKey(x), struct: has('structA'), re: has('reev'), ref: has('reveal'), dict: has('dict'), phil: has('philview'), final: has('done') }[k];
@@ -104,7 +140,30 @@ ACT.stage = el => { const x = LC(); stopSpeech(); APP.ui.pick = null; APP.ui.str
 function setStage(x, k) { APP.ui.pick = null; x.c.stage = k; x.c.t = now(); saveState(); render(); $('.lesson')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
 ACT.gotoS = el => { const sid = el.dataset.sid; if (!sid) return; const x = LC(); stopSpeech(); flushTime(); APP.ui = { ...APP.ui, pick: null, tk: null, q: null, structShow: false, dictShow: false, diagI: 0 }; setCursor(x.p.id, sid, 'first'); prepFocus(); render(); window.scrollTo(0, 0); };
 function prepFocus() { if (IN_ARTIFACT && typeof PREP !== 'undefined') PREP.kick(); }
-ACT.fn = el => { const x = LC(); const n = el.dataset.n; const notes = (APP.fn[x.p.id]?.notes || []).filter(f => String(f.n) === n); const best = notes.sort((a, b) => Math.abs(a.p - x.s.p) - Math.abs(b.p - x.s.p))[0]; sheet(`<h3>각주 ${esc(n)}</h3>${best ? `<p class="lab">p.${esc(best.p)}</p><p lang="${x.lang}" class="orig">${esc(best.t)}</p>` : '<p class="mut">이 각주를 찾지 못했습니다. 서재의 원문 검토에서 각주를 확인·수정할 수 있습니다.</p>'}`); };
+function blocksHTML(x, where) {
+  if (x.s.f) return ''; const F = APP.fn[x.p.id]; if (!F?.blocks?.length) return '';
+  let pm = null; for (let j = x.i - 1; j >= 0; j--) if (!x.T.s[j].f) { pm = x.T.s[j].id; break; }
+  const list = F.blocks.filter(b => where === 'below' ? b.after === x.s.id : (b.after || null) === pm);
+  return list.map(b => `<figure class="blk">${blockBody(x.p.id, b)}</figure>`).join('');
+}
+function blockBody(pid, b) {
+  if (b.k === 'pre') return `<pre lang="${APP.papers[pid]?.lang || 'en'}">${esc(b.t)}</pre>`;
+  if (b.k === 'table') { let h = ''; try { const tb = new DOMParser().parseFromString(b.html || '', 'text/html').querySelector('table'); h = tb ? cleanTable(tb) : ''; } catch (e) {} return `<div class="tblwrap">${h || esc(b.t)}</div>`; }
+  if (b.k === 'img') { const n = hBase(b.src); const data = (APP.assets || {})[pid + '|' + n]; return data ? `<img src="${esc(data)}" alt="${esc(b.alt || '')}">${b.cap ? `<figcaption>${esc(b.cap)}</figcaption>` : ''}` : `<div class="noimg">그림 ${esc(n || '')} 없음${b.alt ? ` — ${esc(b.alt)}` : ''}${b.cap ? `<br>${esc(b.cap)}` : ''}<br><span class="mut sm">서재 ··· → 빠진 파일 추가</span></div>`; }
+  return '';
+}
+ACT.fnSkip = el => { const x = LC(); const f = el.dataset.f; const on = el.dataset.on === '1'; const sids = x.T.s.filter(z => z.f === f).map(z => z.id); addEvent('fnskip', { pid: x.p.id, f, on, sids });
+  if (on) { let n = null; for (let j = x.i + 1; j < x.T.s.length; j++) if (isLesson(x.T.s[j])) { n = x.T.s[j]; break; } toast(`각주 ${f}를 건너뜁니다. 원문 검토나 각주 표시에서 다시 포함할 수 있어요.`); if (x.s.f === f && n) { setCursor(x.p.id, n.id, 'first'); } }
+  else toast(`각주 ${f}를 다시 학습 순서에 넣었습니다`);
+  closeSheet(); render(); };
+ACT.fnBack = () => { const x = LC(); let n = null; for (let j = x.i + 1; j < x.T.s.length; j++) if (!x.T.s[j].f && isLesson(x.T.s[j])) { n = x.T.s[j]; break; } if (!n) { toast('다음 본문 문장이 없습니다'); return; } ACT.gotoS({ dataset: { sid: n.id } }); };
+ACT.fnGo = el => { closeSheet(); ACT.gotoS({ dataset: { sid: el.dataset.sid } }); };
+ACT.fn = el => {
+  const x0 = LC(); if (x0 && x0.p.kind === 'html') { const x = x0; const n = el.dataset.n; const ns = x.T.s.filter(z => z.f === n && !z.x); const sk = ns.length && ns.every(z => fnSkipSet().has(z.id));
+    sheet(`<h3>각주 ${esc(n)}</h3>${ns.length ? `<div lang="${x.lang}" class="orig fnfull">${ns.map(z => esc(cleanT(z.t))).join(' ')}</div><p class="mut sm">${ns.length}개 문장${sk ? ' · 건너뜀' : ''}</p><div class="row">${!x.s.f || x.s.f !== n ? `<button class="btn sm" data-act="fnGo" data-sid="${ns[0].id}">이 각주 공부하기</button>` : ''}<button class="btn sm line" data-act="fnSkip" data-f="${esc(n)}" data-on="${sk ? 0 : 1}">${sk ? '다시 포함' : '건너뛰기'}</button></div>` : `<p class="mut">이 각주의 내용이 없습니다. 각주 파일이 빠졌다면 서재 ··· → 빠진 파일 추가로 넣어 주세요.</p>`}`); return; }
+  return fnLegacy(el);
+};
+const fnLegacy = el => { const x = LC(); const n = el.dataset.n; const notes = (APP.fn[x.p.id]?.notes || []).filter(f => String(f.n) === n); const best = notes.sort((a, b) => Math.abs(a.p - x.s.p) - Math.abs(b.p - x.s.p))[0]; sheet(`<h3>각주 ${esc(n)}</h3>${best ? `<p class="lab">p.${esc(best.p)}</p><p lang="${x.lang}" class="orig">${esc(best.t)}</p>` : '<p class="mut">이 각주를 찾지 못했습니다. 서재의 원문 검토에서 각주를 확인·수정할 수 있습니다.</p>'}`); };
 
 /* token taps: marking (first attempt), picking (diagnosis / structure), otherwise word details */
 function marksOf(x) { const d = draftOf(x); return { unk: new Set(d.unk), unsure: new Set(d.unsure), subj: new Set(d.subj), verb: new Set(d.verb) }; }
@@ -168,10 +227,15 @@ STAGE_UI.first = (x) => {
   
   <div class="seg" role="group" aria-label="표시 도구">${[['unk', '모르는 단어'], ['unsure', '확신 없음'], ['subj', '주어'], ['verb', '동사']].map(([k, n]) => `<button class="${mm === k ? 'on' : ''} mk-${k}" data-act="markMode" data-k="${k}">${n} <small>${d[k].length || ''}</small></button>`).join('')}</div>
   
-  <label class="lab" for="interp1">한국어 해석</label>
-  <textarea id="interp1" data-in="draft" data-f="text" placeholder="모르는 부분은 비워 두거나 ? 로">${esc(d.text)}</textarea>
+  <p class="mut sm">해석은 원문 아래 칸에 쓰세요. 모르는 부분은 비워 두거나 ? 로.</p>
   <div class="row"><button class="btn go" data-act="submitFirst">진단 받기</button><button class="btn line" data-act="giveUp">전혀 모르겠어요</button></div>`;
 };
+/* marking tools and the two buttons, inside the reading card */
+function firstTools(x) {
+  const d = draftOf(x); const mm = APP.ui.markMode || 'unk';
+  return `<div class="ftools"><div class="seg sm" role="group" aria-label="단어 표시">${[['unk', '모르는 단어'], ['unsure', '확신 없음'], ['subj', '주어'], ['verb', '동사']].map(([k, n]) => `<button class="${mm === k ? 'on' : ''} mk-${k}" data-act="markMode" data-k="${k}">${n}${d[k].length ? ` <small>${d[k].length}</small>` : ''}</button>`).join('')}</div>
+  <div class="row"><button class="btn go" data-act="submitFirst">진단 받기</button><button class="btn line" data-act="giveUp">전혀 모르겠어요</button></div></div>`;
+}
 ACT.markMode = el => { APP.ui.markMode = el.dataset.k; render(); };
 IN.draft = el => { const x = LC(); draftOf(x)[el.dataset.f] = el.value; saveDraft(); };
 ACT.restartFirst = async () => { const x = LC(); if (!await ask('이 문장을 처음부터 다시 할까요? 이전 기록은 남아요.', '새로 시작')) return; x.c.ses = uid('ses'); x.c.stage = 'first'; saveState(); render(); };
@@ -186,7 +250,8 @@ async function submitFirst(giveup) {
     else { x.c.stage = 'diag'; saveState(); render(); return; }
   }
   recordMarks(LC(), ev);
-  APP.ui.diagI = 0; APP.ui.diagRes = {};
+  { const z = LC(); if (!giveup && d.text.trim() && z.m?.T?.points?.length) E(z, 'auto', { of: ev.id, ...autoMatch(d.text, z.m.T.points, z.m.T.errors || []) }); }
+  APP.ui.diagI = 0; APP.ui.diagRes = {}; APP.ui.autoOk = new Set();
   const y = LC(); y.c.stage = 'diag'; saveState(); render();
   if (ONLINE_AI() && (d.text.trim() || giveup)) { await runAIDiag(y, ev); }
 }
@@ -216,8 +281,33 @@ function diagQuestions(x) {
     return !q.keys.every(k => isSolid(knowledge(k))); // skip what the learner already applies independently
   }).map(q => ({ ...q, id: q.id || 'd' }));
   if (ai?.res) { const aq = ai.res.ask || []; const aiKeys = new Set(ai.res.errors.filter(e => e.certain).flatMap(e => e.keys)); return aq.concat(prepared.filter(q => !q.keys?.some(k => aiKeys.has(k))).slice(0, Math.max(0, 4 - aq.length))); }
+  const A = autoOf(x);
+  if (A) { // questions about what the on-device comparison found missing come first
+    const rel = new Set(A.missKeys.concat(A.flagKeys)); const fl = new Set(A.flagged);
+    const score = q => ((q.keys || []).some(k => rel.has(k)) ? 2 : 0) + (fl.has(q.onWrong) ? 2 : 0);
+    prepared.sort((a, b) => score(b) - score(a));
+  }
   return first.giveup ? prepared.slice(0, 3) : prepared.slice(0, 6);
 }
+/* on-device comparison of the first interpretation (kept as an event so it can be reviewed later) */
+function autoOf(x) {
+  const ai = lastEv(x.s.id, x.ses, 'diag'); if (ai?.res) return null;
+  const a = lastEv(x.s.id, x.ses, 'auto'); const T = x.m?.T; if (!a || !T) return null;
+  const ok = APP.ui.autoOk || new Set(); const pts = T.points || [];
+  const miss = (a.miss || []).filter(i => !ok.has(i) && pts[i]); const hits = (a.hits || []).concat((a.miss || []).filter(i => ok.has(i)));
+  const flagged = (a.flagged || []).filter(id => (T.errors || []).some(e => e.id === id));
+  return { hits, miss, flagged, missKeys: miss.flatMap(i => pts[i].keys || []), flagKeys: flagged.flatMap(id => (T.errors || []).find(e => e.id === id)?.keys || []) };
+}
+function autoCard(x) {
+  const A = autoOf(x); if (!A) return ''; const T = x.m.T; const pts = T.points || [];
+  return `<div class="card"><p class="lab">해석 자동 대조 <span class="tag">기기</span></p>
+  <p>${A.hits.length}/${pts.length}개 의미를 담은 것으로 보입니다.</p>
+  ${A.miss.length ? `<p class="mut sm">해석에서 뜻이 잘 안 보이는 부분</p><ul>${A.miss.map(i => `<li><b lang="${x.lang}">${esc(pts[i].span)}</b>${Object.keys(APP.ui.diagRes || {}).length ? '' : ` <button class="btn xs ghost" data-act="autoOk" data-i="${i}">맞게 썼어요</button>`}</li>`).join('')}</ul>` : ''}
+  ${A.flagged.length ? `<p class="mut sm">이런 실수로 보입니다</p><ul>${A.flagged.map(id => { const e = T.errors.find(z => z.id === id); return `<li>${esc(e.desc)}${e.cause ? `<br><span class="mut">원인: ${esc(e.cause)}</span>` : ''}</li>`; }).join('')}</ul>` : ''}
+  <p class="mut sm">단어 비교라 정확하지 않을 수 있어요. 아래 질문으로 확인합니다.</p></div>`;
+}
+ACT.autoOk = el => { if (Object.keys(APP.ui.diagRes || {}).length) return; (APP.ui.autoOk ||= new Set()).add(Number(el.dataset.i)); render(); };
+
 STAGE_UI.diag = (x) => {
   const first = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first');
   if (!first) return `<p class="hint">먼저 최초 독해를 해 주세요.</p><button class="btn" data-act="stage" data-k="first">최초 독해로</button>`;
@@ -234,7 +324,7 @@ STAGE_UI.diag = (x) => {
     ${(ai.res.errors || []).length ? `<div class="card"><p class="lab">발견한 문제와 원인</p><ul>${ai.res.errors.map(e => `<li><b lang="${x.lang}">${esc(e.span)}</b> ${esc(e.desc)}<br><span class="mut">원인: ${esc(e.cause)}</span> ${e.certain ? '<span class="tag">확인됨</span>' : '<span class="tag unc">추정 — 질문으로 확인</span>'}</li>`).join('')}</ul></div>` : ''}`;
   } else if (ONLINE_AI() && first.text) {
     html += `<button class="btn" data-act="aiDiagAgain">AI로 진단하기</button>`;
-  } else if (first.text && !ai) html += ``;
+  } else if (first.text && !ai) html += autoCard(x);
   if (i < qs.length) {
     const q = qs[i]; const id = 'diag' + i;
     if (q.kind === 'pick' && !R[i]) APP.ui.pick = APP.ui.pick || { sel: [] };
@@ -249,7 +339,7 @@ STAGE_UI.diag = (x) => {
 ACT.prepThis = async () => { const x = LC(); await prepNow(x.p.id, x.s.id); render(); };
 ACT.aiDiagAgain = async () => { const x = LC(); const first = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first'); await runAIDiag(x, first); };
 ACT.diagNext = () => { APP.ui.diagI = (APP.ui.diagI || 0) + 1; render(); };
-ACT.gotoNextSentence = () => { const x = LC(); const n = x.lessons[x.pos + 1]; if (n) ACT.gotoS({ dataset: { sid: n.id } }); };
+ACT.gotoNextSentence = () => { const x = LC(); const n = x.nextL; if (n) ACT.gotoS({ dataset: { sid: n.id } }); };
 ACT.makePlan = () => {
   const x = LC(); const first = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first') || {};
   const ai = lastEv(x.s.id, x.ses, 'diag'); const qs = diagQuestions(x); const R = APP.ui.diagRes || {};
@@ -258,6 +348,8 @@ ACT.makePlan = () => {
   [...(first.unk || []), ...(first.unsure || [])].forEach(i => push(tokKey(x, i)));
   if (ai?.res) { ai.res.plan.forEach(push); ai.res.errors.filter(e => e.certain).forEach(e => e.keys.forEach(push)); }
   qs.forEach((q, i) => { if (R[i] && !R[i].ok) { (q.keys || []).forEach(push); const e = (x.m?.T?.errors || []).find(e => e.id === q.onWrong); (e?.keys || []).forEach(push); } });
+  const A = autoOf(x);
+  if (A) { A.flagKeys.forEach(push); const asked = new Set(qs.filter((q, i) => R[i]).flatMap(q => q.keys || [])); A.missKeys.filter(k => !asked.has(k) && !isSolid(knowledge(k))).forEach(push); }
   if (first.giveup) {
     Object.entries(x.m?.W?.tok || {}).sort((a, b) => a[0] - b[0]).forEach(([, t]) => { if (!isSolid(knowledge(t.key))) push(t.key); });
     (x.m?.G?.gram || []).slice().sort((a, b) => (a.level || 3) - (b.level || 3)).forEach(g => { if (!isSolid(knowledge(g.key))) push(g.key); });
@@ -394,6 +486,7 @@ function teachGram(x, key, tk) {
   return `<div class="tcard"><p class="lab">문법 · ${esc(g.name)} <span class="tag">난이도 ${esc(g.level || '?')}</span></p>
   <div class="steps8">${pages.map((p, k) => `<button class="${k === pgi ? 'on' : k < pgi ? 'ok' : ''}" data-act="tPage" data-p="${k}" aria-label="${k + 1}. ${p[0]}">${k + 1}</button>`).join('')}</div>
   <h3>${pgi + 1}. ${pages[pgi][0]}</h3>${pgi === 7 ? alt : ''}${pages[pgi][1]}
+  ${(g.faq || []).length ? `<details><summary>자주 묻는 질문 (${g.faq.length})</summary>${g.faq.map(f => `<p><b>${esc(f.q)}</b><br>${esc(f.a)}</p>`).join('')}</details>` : ''}
   ${g.unsure?.length ? `<p class="unc">불확실: ${esc(g.unsure.join(' / '))}</p>` : ''}</div>
   <div class="row"><button class="btn line" data-act="tPage" data-p="${pgi - 1}" ${pgi ? '' : 'disabled'}>이전</button>${pgi < 7 ? `<button class="btn" data-act="tPage" data-p="${pgi + 1}">다음</button>` : ''}</div>`;
 }
@@ -476,7 +569,7 @@ STAGE_UI.re = (x) => {
     fb = `<div class="card"><p class="lab">스스로 확인한 결과 <span class="tag">기기 · 자기 평가</span></p><p>${lastEval.hit.length}/${(x.m?.T?.points || []).length}개 의미를 담았다고 표시했습니다.</p>${lastEval.pending ? '' : ''}</div>
     ${(x.m?.T?.points || []).some((p, i) => !lastEval.hit.includes(i) && p.keys?.length) ? `<button class="btn" data-act="reteach">빠진 부분 다시 배우기</button>` : ''}`;
   }
-  const selfCheck = APP.ui.selfCheck ? `<div class="card"><p class="lab">내 재해석에 다음 의미가 들어 있나요? 직접 표시하세요.</p>${(x.m?.T?.points || []).map((p, i) => `<label class="chk"><input type="checkbox" data-in="pt" value="${i}" ${APP.ui.selfCheck.has(i) ? 'checked' : ''}> <span lang="${x.lang}">${esc(p.span)}</span> → ${esc(p.meaning)}</label>`).join('')}<button class="btn" data-act="selfDone">확인 완료</button></div>` : '';
+  const selfCheck = APP.ui.selfCheck ? `<div class="card"><p class="lab">내 재해석에 다음 의미가 들어 있나요?</p>${APP.ui.selfAuto ? '<p class="mut sm">기기가 단어를 비교해 미리 표시했어요. 틀린 표시는 고쳐 주세요.</p>' : ''}${(x.m?.T?.points || []).map((p, i) => `<label class="chk"><input type="checkbox" data-in="pt" value="${i}" ${APP.ui.selfCheck.has(i) ? 'checked' : ''}> <span lang="${x.lang}">${esc(p.span)}</span> → ${esc(p.meaning)}</label>`).join('')}<button class="btn" data-act="selfDone">확인 완료</button></div>` : '';
   return `<h3>다시 해석하기</h3>
   ${first ? `<div class="card"><p class="lab">최초 해석</p><p>${esc(first.text || '(없음)')}</p></div>` : ''}
   ${res.map((r, k) => `<div class="card"><p class="lab">재해석 ${k + 1}</p><p>${esc(r.text)}</p></div>`).join('')}
@@ -484,8 +577,18 @@ STAGE_UI.re = (x) => {
   <label class="lab" for="interp2">다시 해석</label>
   <textarea id="interp2" data-in="draft" data-f="re">${esc(d.re)}</textarea>
   <div class="row"><button class="btn go" data-act="submitRe">${ONLINE_AI() ? '제출하고 평가 받기' : '제출하고 스스로 확인'}</button>${hl < 5 ? `<button class="btn line" data-act="hint">힌트 ${hl + 1}/5 받기</button>` : ''}<button class="btn line" data-act="stage" data-k="ref">기준 번역으로</button></div>
-  ${hints.length ? `<div class="hints">${H.slice(0, hl).map((h, i) => `<div class="card hint${i + 1}"><p class="lab">힌트 ${i + 1} · ${['핵심 구조', '단어 의미', '문법', '구문별 해석', '최종 기준 번역'][i]}</p><p>${esc(h)}</p></div>`).join('')}</div>` : ''}`;
+  ${hints.length ? `<div class="hints">${H.slice(0, hl).map((h, i) => `<div class="card hint${i + 1}"><p class="lab">힌트 ${i + 1} · ${['핵심 구조', '단어 의미', '문법', '구문별 해석', '최종 기준 번역'][i]}</p><p>${esc(h)}</p></div>`).join('')}</div>` : ''}
+  ${thoughtBox(x)}`;
 };
+function thoughtBox(x) {
+  const d = draftOf(x); const mine = Object.values(APP.notes).filter(n => !n.del && n.th && n.sid === x.s.id && n.pid === x.p.id).sort((a, b) => a.created - b.created);
+  return `<div class="thought"><label class="lab" for="thought">내 생각</label>
+  ${mine.map(n => `<div class="card"><p>${esc(n.text)}</p><p class="mut sm">${fmtDate(n.u || n.created)}</p></div>`).join('')}
+  <textarea id="thought" data-in="draft" data-f="th" rows="3">${esc(d.th || '')}</textarea>
+  <div class="row"><button class="btn line" data-act="thoughtSave">생각 저장</button></div></div>`;
+}
+ACT.thoughtSave = () => { const x = LC(); const d = draftOf(x); const t = (d.th || '').trim(); if (!t) { toast('생각을 써 주세요'); return; }
+  addNote({ type: 'own', th: 1, text: t, pid: x.p.id, sid: x.s.id, para: x.s.a, page: x.s.p, quote: cleanT(x.s.t), num: x.pos + 1, ...(x.s.f ? { fn: x.s.f } : {}) }); d.th = ''; saveDraft(); toast('연구 노트에 저장했습니다'); render(); };
 ACT.hint = async () => { const x = LC(); const hs = sesEv(x.s.id, x.ses, 'hint'); const lv = (hs.length ? Math.max(...hs.map(h => h.level)) : 0) + 1; if (lv === 5 && !await ask('힌트 5는 기준 번역이에요. 볼까요?', '보기')) return; E(x, 'hint', { level: lv }); if (lv === 5) E(x, 'reveal', { early: true, via: 'hint' }); render(); };
 IN.pt = el => { const i = Number(el.value); el.checked ? APP.ui.selfCheck.add(i) : APP.ui.selfCheck.delete(i); };
 ACT.submitRe = async () => {
@@ -503,7 +606,7 @@ ACT.submitRe = async () => {
       d.re = ''; saveDraft(); render(); return;
     }
   }
-  APP.ui.selfCheck = new Set(); APP.ui.reOf = ev.id; render();
+  APP.ui.selfCheck = new Set(autoMatch(text, x.m?.T?.points || []).hits); APP.ui.selfAuto = true; APP.ui.reOf = ev.id; render();
 };
 ACT.selfDone = () => {
   const x = LC(); const hit = [...APP.ui.selfCheck]; const pts = x.m?.T?.points || []; const hinted = sesEv(x.s.id, x.ses, 'hint').length > 0;
@@ -538,6 +641,7 @@ STAGE_UI.ref = (x) => {
   
   <div class="cmp"><div class="card"><p class="lab">처음 해석</p><p>${esc(first?.text || '(없음)')}</p></div><div class="card"><p class="lab">마지막 해석</p><p>${esc(fin?.text || '(재해석 없음)')}</p></div></div>
   <div class="card"><p class="lab">이번 문장에서 배운 것</p>${plan.length ? `<ul>${plan.map(k => `<li>${keyName(k)} <span class="tag">${kLabel(knowledge(k).st)}</span></li>`).join('')}</ul>` : '<p class="mut">따로 배운 항목 없음</p>'}</div>
+  ${(T.faq || []).length ? `<details class="card"><summary>왜 이렇게 해석하나요? (${T.faq.length})</summary>${T.faq.map(f => `<p><b>${esc(f.q)}</b><br>${esc(f.a)}</p>`).join('')}</details>` : ''}
   ${(T.unsure || []).length ? `<p class="unc">불확실: ${esc(T.unsure.join(' / '))}</p>` : ''}
   <div class="row"><button class="btn line" data-act="stage" data-k="dict">받아쓰기 (선택)</button><button class="btn go" data-act="stage" data-k="phil">철학적 독해로</button></div>`;
 };
@@ -592,7 +696,7 @@ ACT.philView = () => { const x = LC(); E(x, 'philview', {}); render(); };
 ACT.philAI = async () => { const x = LC(); const t = (draftOf(x).phil || '').trim(); if (!t) { toast('먼저 설명을 써 주세요'); return; } E(x, 'phil', { text: t }); const r = await aiJudge('문장의 철학적 의미 설명', cleanT(x.s.t), x.m?.P?.says, t); if (r) { E(x, 'philfb', { res: r }); render(); } };
 IN.ntype = el => { APP.ui.ntype = el.value; };
 ACT.noteAdd = () => { const x = LC(); const t = $('#nnew')?.value.trim(); if (!t) { toast('노트 내용을 써 주세요'); return; } addNote({ type: APP.ui.ntype || 'own', text: t, pid: x.p.id, sid: x.s.id, para: x.s.a, page: x.s.p, quote: cleanT(x.s.t), num: x.pos + 1 }); toast('노트를 저장했습니다'); render(); };
-ACT.noteQuick = () => { const x = LC(); if (!x) return; sheet(`<h3>문장 노트</h3><p lang="${x.lang}" class="orig">${esc(cleanT(x.s.t))}</p><p class="mut sm">${esc(x.p.author)} · ${esc(x.p.title)} (${esc(x.p.year)}) · p.${esc(x.s.p)} · 문장 ${x.pos + 1}</p><select id="qntype">${Object.entries(NOTE_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><textarea id="qnote" autofocus></textarea><div class="row end"><button class="btn" data-act="noteQuickSave">저장</button></div>`); };
+ACT.noteQuick = () => { const x = LC(); if (!x) return; sheet(`<h3>문장 노트</h3><p lang="${x.lang}" class="orig">${esc(cleanT(x.s.t))}</p><p class="mut sm">${esc(x.p.author)} · ${esc(x.p.title)} (${esc(x.p.year)}) · ${esc(locOf(x.p, x.s))} · ${esc(whereOf(x))}</p><select id="qntype">${Object.entries(NOTE_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><textarea id="qnote" autofocus></textarea><div class="row end"><button class="btn" data-act="noteQuickSave">저장</button></div>`); };
 ACT.noteQuickSave = () => { const x = LC(); const t = $('#qnote').value.trim(); if (!t) return; const type = $('#qntype').value; addNote({ type, text: t, pid: x.p.id, sid: x.s.id, para: x.s.a, page: x.s.p, quote: cleanT(x.s.t), num: x.pos + 1 }); closeSheet(); toast('노트를 저장했습니다'); render(); };
 function addNote(o) { const n = { id: uid('n'), created: now(), u: now(), hist: [], ...o }; APP.notes[n.id] = n; save('notes', n.id, n); return n; }
 
@@ -624,8 +728,8 @@ ACT.finish = () => {
   const help = { hints: sesEv(x.s.id, x.ses, 'hint').length, taught: planOf(x).length, early: sesEv(x.s.id, x.ses, 'reveal').some(e => e.early), unk: (sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first')?.unk || []).length };
   E(x, 'done', { keys: ['s:' + x.p.id + ':' + x.s.id], skipped, help, self: [...(APP.ui.selfq || [])] });
   APP.ui.fin = {}; APP.ui.selfq = new Set();
-  const n = x.lessons[x.pos + 1];
+  const n = x.nextL;
   toast(skipped.length ? `완료로 기록했습니다. 건너뛴 단계(${skipped.map(k => STAGES.find(s => s[0] === k)[1]).join(', ')})는 습득으로 기록하지 않았습니다.` : '학습 완료 — 복습 일정에 등록했습니다.');
   if (n) { setCursor(x.p.id, n.id, 'first'); render(); window.scrollTo(0, 0); } else { go('exam', { examPid: x.p.id }); }
 };
-ACT.skipSentence = () => { const x = LC(); E(x, 'skipS', {}); const n = x.lessons[x.pos + 1]; if (n) { setCursor(x.p.id, n.id, 'first'); render(); window.scrollTo(0, 0); } };
+ACT.skipSentence = () => { const x = LC(); E(x, 'skipS', {}); const n = x.nextL; if (n) { setCursor(x.p.id, n.id, 'first'); render(); window.scrollTo(0, 0); } };

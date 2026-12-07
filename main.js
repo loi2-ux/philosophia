@@ -13,6 +13,11 @@ const DEFAULT_SETTINGS = { theme: 'auto', fs: 1, efs: 1, anim: true, engine: 'de
 const ACT = {}, IN = {};
 
 function saveState() { APP.st.u = now(); save('meta', 'state', { id: 'state', ...APP.st }); }
+function locOf(p, s) {
+  if (p?.kind !== 'html') return 'p.' + s.p;
+  const h = APP.fn[p.id]?.toc?.[s.h]; if (!h) return '서두';
+  const t = h.t.length > 28 ? h.t.slice(0, 27) + '…' : h.t; return '§ ' + t;
+}
 function setCursor(pid, sid, stage) { APP.st.cursor = { pid, sid, stage: stage || 'first', t: now() }; saveState(); }
 
 /* ---------- toasts & dialogs (alert/confirm are blocked in the artifact frame) ---------- */
@@ -55,7 +60,8 @@ function readFile(file) { return new Promise((res, rej) => { const r = new FileR
 /* ---------- data loading ---------- */
 async function loadPaperData(pid) {
   if (APP.text[pid]) return APP.text[pid];
-  const [chunks, fn, mats] = await Promise.all([STORE.where('text', 'pid', pid), STORE.get('fn', pid), STORE.where('mat', 'pid', pid)]);
+  const [chunks, fn, mats, assets] = await Promise.all([STORE.where('text', 'pid', pid), STORE.get('fn', pid), STORE.where('mat', 'pid', pid), STORE.where('asset', 'pid', pid).catch(() => [])]);
+  assets.forEach(a => { (APP.assets ||= {})[a.id] = a.data; });
   const s = []; chunks.sort((a, b) => a.n - b.n).forEach(c => s.push(...(c.s || [])));
   APP.text[pid] = { s, idx: new Map(s.map((x, i) => [x.id, i])) };
   APP.fn[pid] = fn || { pid, notes: [], heads: [], refs: '' };
@@ -67,7 +73,7 @@ function saveText(pid) {
   APP.text[pid].idx = new Map(s.map((x, i) => [x.id, i]));
   for (let i = 0; i < n; i++) save('text', pid + '_' + i, { pid, n: i, s: s.slice(i * C, i * C + C), u: now() });
   for (let i = n; i < (p.chunks || 0); i++) remove('text', pid + '_' + i);
-  p.chunks = n; p.count = s.filter(x => !x.x).length; p.u = now(); save('papers', pid, p);
+  p.chunks = n; p.count = s.filter(x => !x.x && !x.f).length; p.fcount = s.filter(x => !x.x && x.f).length; p.u = now(); save('papers', pid, p);
   save('fn', pid, { ...APP.fn[pid], pid, u: now() });
 }
 async function loadAll() {
@@ -112,6 +118,7 @@ function render() {
   if (fid) { const n = document.getElementById(fid); if (n) { n.focus({ preventScroll: true }); if (sel) try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} } }
   window.scrollTo(0, y);
   headerStatus();
+  if (typeof placeCard === 'function') placeCard();
   (APP.ui.after || []).splice(0).forEach(f => { try { f(); } catch (e) {} });
 }
 let renderT = 0; function rerender() { clearTimeout(renderT); renderT = setTimeout(render, 30); }

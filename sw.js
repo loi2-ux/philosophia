@@ -1,7 +1,7 @@
 /* PHILOSOPHIA offline app — service worker.
    Keeps every file the app needs on the device so it opens in airplane mode. */
-const VERSION = 'philosophia-v1.4.0';
-const CORE = ['./', 'index.html', 'app.css', 'core.js', 'main.js', 'ai.js', 'tutor.js', 'views.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const VERSION = 'philosophia-v1.6.0';
+const CORE = ['./', 'index.html', 'app.css', 'core.js', 'main.js', 'ai.js', 'htmlimp.js', 'tutor.js', 'views.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {
