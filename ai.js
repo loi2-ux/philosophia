@@ -56,6 +56,38 @@ const numbered = t => wordToks(t).map((w, i) => `${i}: ${w}`).join(' | ');
 const fullKey = (lang, k) => { k = String(k || '').trim(); if (!k) return ''; if (/^[vg]:(en|fr|de):/.test(k)) return k; if (k.startsWith('v:')) return 'v:' + lang + ':' + k.slice(2).toLowerCase(); if (k.startsWith('g:')) return 'g:' + lang + ':' + k.slice(2).toLowerCase(); return 'g:' + lang + ':' + k.toLowerCase(); };
 const lexKey = (lang, lemma, posKey) => `v:${lang}:${String(lemma).toLowerCase()}:${posKey || 'other'}`;
 const gramKey = (lang, k) => `g:${lang}:${String(k).toLowerCase().replace(/\s+/g, '-')}`;
+/* keys that point at material that exists: a word key must be a word of this sentence (or in the word book),
+   a grammar key one of this sentence's grammar points (or in the grammar book). Inflected forms used as keys
+   (v:en:was:aux while the word analysis says be/aux) are mapped to the word of that form; keys with nothing behind them are dropped. */
+function fixKeys(lang, keys, m) {
+  const tok = Object.values(m?.W?.tok || {}); const vset = new Set(tok.map(t => t.key));
+  const gset = new Set((m?.G?.gram || []).flatMap(g => [g.key, ...(g.prereq || []).map(p => p.key)]));
+  const out = [];
+  for (let k of keys || []) {
+    k = fullKey(lang, k); if (!k) continue;
+    if (k.startsWith('v:')) {
+      if (!vset.has(k) && !APP.lex[k]) {
+        const [, , w, pos] = k.split(':');
+        let c = tok.filter(t => String(t.form || '').toLowerCase().replace(/[’']s$/, '') === w || String(t.form || '').toLowerCase() === w);
+        if (!c.length) c = tok.filter(t => String(t.lemma || '').toLowerCase() === w);
+        const hit = c.find(t => t.key.split(':')[3] === pos) || c[0]; if (!hit) continue; k = hit.key;
+      }
+    } else if (k.startsWith('g:')) {
+      if (!gset.has(k)) { const r = [...gset].find(x => gSig(x) === gSig(k)) || APP.gram[k]?.key; if (!r) continue; k = r; }
+    }
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
+/* stored materials made before fixKeys existed are repaired when they are loaded (in memory only) */
+function repairMat(m, lang) {
+  if (!m || m.fixed === 2) return m;
+  const fk = a => fixKeys(lang, a, m);
+  if (m.T) { (m.T.points || []).forEach(x => x.keys = fk(x.keys)); (m.T.errors || []).forEach(x => x.keys = fk(x.keys)); (m.T.diag || []).forEach(x => x.keys = fk(x.keys)); }
+  if (m.X) { m.X.vchecks = (m.X.vchecks || []).map(x => ({ ...x, key: fk([x.key])[0] })).filter(x => x.key); (m.X.apply || []).forEach(x => x.keys = fk(x.keys)); }
+  m.fixed = 2; return m;
+}
+const resolveG = k => APP.gram[k]?.key || k;
 function knowSummary(keys) { return keys.slice(0, 60).map(k => `${k} = ${kLabel(knowledge(k).st)}`).join('\n'); }
 
 /* ---------- material preparation tasks ---------- */
@@ -133,7 +165,7 @@ async function taskG(p, s) {
 {"gram":[{"key":"","name":"한국어 이름","level":1,"cat":"분류","span":"원문 해당 부분(정확히 복사)","here":"이 문장에서 어떻게 쓰였는지 초보자 설명","q":{"q":"이 문장에 적용하는 확인 질문","options":["","",""],"answer":0,"explain":""},"prereq":[{"key":"","name":""}]}],
 "struct":{"core":"주어+동사(+필수 요소)만 남긴 골격(원문 단어만)","coreKo":"골격의 뜻","build":[{"t":"골격에 하나씩 덧붙인 문장","add":"덧붙인 것"}],"reading":"끊어 읽을 곳을 / 로 표시한 원문","chunks":[{"id":"c1","t":"원문 구간(정확히 복사)","role":"subj|verb|obj|comp|mod|sub|rel|prep|conj|adv|other","label":"한국어 역할","ko":"뜻","head":null,"depth":0}],"subj":[0],"verb":[1]},
 "unsure":[]}`);
-  m.G = { gram: (r.gram || []).map(g => ({ ...g, key: gramKey(p.lang, g.key), prereq: (g.prereq || []).map(x => ({ key: gramKey(p.lang, x.key), name: x.name })) })), struct: r.struct || {}, unsure: r.unsure || [] };
+  m.G = { gram: (r.gram || []).map(g => ({ ...g, key: resolveG(gramKey(p.lang, g.key)), prereq: (g.prereq || []).map(x => ({ key: resolveG(gramKey(p.lang, x.key)), name: x.name })) })), struct: r.struct || {}, unsure: r.unsure || [] };
   saveMat(m);
 }
 async function taskL(lang, key, name, sample) {
@@ -152,7 +184,7 @@ async function taskL(lang, key, name, sample) {
 "drills":[{"type":"blank|error|transform|interp|find","q":"","answer":"","accept":[""],"explain":""}],
 "unsure":[]}
 ex는 3개, check는 서로 다른 새 예문으로 3개, drills는 4개, faq는 3개.`);
-  const g = APP.gram[key] = { key, lang, ...r, name: r.name || name, prereq: (r.prereq || []).map(x => ({ key: gramKey(lang, x.key), name: x.name })).filter(x => x.key !== key), related: (r.related || []).map(x => ({ key: gramKey(lang, x.key), name: x.name })), u: now() };
+  const g = APP.gram[key] = { key, lang, ...r, name: r.name || name, prereq: (r.prereq || []).map(x => ({ key: resolveG(gramKey(lang, x.key)), name: x.name })).filter(x => gSig(x.key) !== gSig(key)), related: (r.related || []).map(x => ({ key: resolveG(gramKey(lang, x.key)), name: x.name })), u: now() };
   save('gram', key, g);
 }
 async function taskT(p, s) {
@@ -185,9 +217,9 @@ async function taskT(p, s) {
 "hints":["","","","",""],
 "accept":"정답으로 인정할 범위",
 "unsure":[]}`);
-  const fk = a => (a || []).map(k => fullKey(p.lang, k)).filter(Boolean);
+  const fk = a => fixKeys(p.lang, a, m);
   m.T = { ...r, points: (r.points || []).map(x => ({ ...x, keys: fk(x.keys) })), errors: (r.errors || []).map(x => ({ ...x, keys: fk(x.keys) })), diag: (r.diag || []).map(x => ({ ...x, keys: fk(x.keys) })) };
-  saveMat(m);
+  m.fixed = 2; saveMat(m);
 }
 async function taskX(p, s) {
   const m = matOf(p.id, s.id);
@@ -206,8 +238,8 @@ async function taskX(p, s) {
 형식:
 {"vchecks":[{"key":"v:원형:품사키","q":"","options":["","","",""],"answer":0,"explain":""}],
 "apply":[{"t":"새 예문","ko":"번역","keys":[],"gloss":[{"w":"","m":""}],"points":["확인할 의미 요소"]}]}`);
-  const fk = a => (a || []).map(k => fullKey(p.lang, k)).filter(Boolean);
-  m.X = { vchecks: (r.vchecks || []).map(x => ({ ...x, key: fullKey(p.lang, x.key) })), apply: (r.apply || []).map(x => ({ ...x, keys: fk(x.keys) })) };
+  const fk = a => fixKeys(p.lang, a, m);
+  m.X = { vchecks: (r.vchecks || []).map(x => ({ ...x, key: fk([x.key])[0] })).filter(x => x.key), apply: (r.apply || []).map(x => ({ ...x, keys: fk(x.keys) })) };
   saveMat(m);
 }
 async function taskP(p, s) {
@@ -282,7 +314,7 @@ const PREP = {
   async next(busy = { keys: new Set(), serial: false }) {
     const ok = t => this.canTry(t) && !busy.keys.has(this.failKey(t)) && !(SERIAL_KINDS.has(t.kind) && busy.serial);
     const cur = APP.st.cursor;
-    const ps = Object.values(APP.papers).filter(p => p.status === 'ready' && !p.del && !p.purged).sort((a, b) => (b.id === cur?.pid) - (a.id === cur?.pid) || (a.added || 0) - (b.added || 0));
+    const ps = Object.values(APP.papers).filter(p => p.status === 'ready' && !p.del && !p.purged && !p.ext).sort((a, b) => (b.id === cur?.pid) - (a.id === cur?.pid) || (a.added || 0) - (b.added || 0));
     for (const p of ps) {
       await loadPaperData(p.id); const T = APP.text[p.id]; if (!T.s.length) continue;
       const lessons = T.s.filter(isLesson);
@@ -297,6 +329,7 @@ const PREP = {
         if (wait) continue;
         const lt = this.lessonTask(p, m, ok); if (lt) return lt;
         if (!partDone(m, 'T', s)) { const t = { kind: 'T', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 진단 자료·기준 번역` }; if (ok(t)) return t; continue; }
+        if (!partDone(m, 'X', s)) { const t = { kind: 'X', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 확인 문제·응용 예문` }; if (ok(t)) return t; }
         const ci = Math.floor(T.idx.get(s.id) / 70);
         if (!(o?.chunksDone || []).includes(ci)) { const t = { kind: 'O', pid: p.id, k: ci, desc: `${p.title || '논문'} · 논증 구조 파악 (${ci + 1}/${nChunks} 구간)` }; if (ok(t)) return t; }
         if ((o?.chunksDone || []).includes(ci) && !partDone(m, 'P', s)) { const t = { kind: 'P', pid: p.id, sid: s.id, desc: `${p.title || '논문'} · 문장 ${lessons.indexOf(s) + 1} 철학적 해설` }; if (ok(t)) return t; }

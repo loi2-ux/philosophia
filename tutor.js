@@ -262,7 +262,7 @@ function recordMarks(x, ev) {
 async function runAIDiag(x, ev) {
   const r = await aiDiagnose(x.p, x.s, ev);
   if (!r) { toast('AI 진단을 하지 못해 기기 진단(준비된 질문)으로 진행합니다.'); return; }
-  const fk = a => (a || []).map(k => fullKey(x.lang, k)).filter(Boolean);
+  const fk = a => fixKeys(x.lang, a, x.m);
   const res = { ...r, errors: (r.errors || []).map(e => ({ ...e, keys: fk(e.keys) })), ask: (r.ask || []).map((q, k) => ({ ...q, id: 'a' + k, kind: 'mc', keys: fk(q.keys) })), plan: fk(r.plan), skip: fk(r.skip) };
   E(x, 'diag', { src: 'ai', of: ev.id, res });
   for (const e of res.errors) for (const k of e.keys) E(x, 'err', { keys: [k], etype: e.type, certain: !!e.certain, desc: e.desc });
@@ -598,8 +598,8 @@ ACT.submitRe = async () => {
     const first = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first'); const diag = lastEv(x.s.id, x.ses, 'diag')?.res;
     const r = await aiReinterp(x.p, x.s, first, text, diag);
     if (r) {
-      const fk = a => (a || []).map(k => fullKey(x.lang, k)).filter(Boolean);
-      r.remaining = (r.remaining || []).map(z => ({ ...z, keys: fk(z.keys) })); r.new = (r.new || []).map(z => ({ ...z, keys: fk(z.keys) })); r.applied = (r.applied || []).map(z => ({ ...z, key: fullKey(x.lang, z.key) }));
+      const fk = a => fixKeys(x.lang, a, x.m);
+      r.remaining = (r.remaining || []).map(z => ({ ...z, keys: fk(z.keys) })); r.new = (r.new || []).map(z => ({ ...z, keys: fk(z.keys) })); r.applied = (r.applied || []).map(z => ({ ...z, key: fk([z.key])[0] })).filter(z => z.key);
       E(x, 'reev', { src: 'ai', of: ev.id, res: r });
       r.applied.forEach(z => z.key && E(x, 'ans', { keys: [z.key], ok: true, hint: hinted, ctx: 're' }));
       r.remaining.concat(r.new).forEach(z => z.keys.forEach(k => E(x, 'ans', { keys: [k], ok: false, ctx: 're', etype: 'reinterp' })));

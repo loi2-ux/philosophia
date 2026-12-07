@@ -6,7 +6,7 @@ const APP = {
   env: IN_ARTIFACT ? 'artifact' : 'pwa',
   cap: { sample: null, tts: null, dl: null },
   st: { cursor: null, settings: {}, sync: { lastOut: 0, lastIn: 0 }, usage: {} },
-  papers: {}, text: {}, fn: {}, mat: {}, lex: {}, gram: {}, outline: {}, notes: {},
+  papers: {}, text: {}, fn: {}, mat: {}, lex: {}, gram: makeGramBook(), outline: {}, notes: {},
   view: 'library', ui: {}, loaded: false, storeNote: ''
 };
 const DEFAULT_SETTINGS = { theme: 'auto', fs: 1, efs: 1, anim: true, engine: 'device', cvoice: 'buttery', rate: 1, voice: {}, auto: true, revMax: 20, revMin: 15, listenRev: false, dictRev: false, teachDetail: 'auto' };
@@ -65,7 +65,7 @@ async function loadPaperData(pid) {
   const s = []; chunks.sort((a, b) => a.n - b.n).forEach(c => s.push(...(c.s || [])));
   APP.text[pid] = { s, idx: new Map(s.map((x, i) => [x.id, i])) };
   APP.fn[pid] = fn || { pid, notes: [], heads: [], refs: '' };
-  mats.forEach(m => { delete m.k; APP.mat[pid + '_' + m.sid] = m; });
+  const lang = APP.papers[pid]?.lang || 'en'; mats.forEach(m => { delete m.k; APP.mat[pid + '_' + m.sid] = typeof repairMat === 'function' ? repairMat(m, lang) : m; });
   return APP.text[pid];
 }
 function saveText(pid) {

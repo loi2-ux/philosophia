@@ -114,6 +114,30 @@ async function doWrite(v, retry) {
 }
 const writesPending = () => WQ.pend.size + WQ.running;
 
+/* ---------- grammar keys that name the same concept ----------
+   The AI sometimes names one grammar point with different keys (simple-past / past-simple / simple-past-en,
+   subject / subject-basic-en). A key's signature drops the language tag and 'basic' and sorts the words, so all of
+   these share one signature: learning records, lessons and review treat them as one concept. */
+const G_DROP = new Set(['en', 'fr', 'de', 'basic']);
+const gSig = k => { const m = /^g:(en|fr|de):(.+)$/.exec(String(k || '')); if (!m) return k; const t = m[2].split('-').filter(x => x && !G_DROP.has(x)).sort(); return 'g:' + m[1] + ':' + (t.join('-') || m[2]); };
+const canonKey = k => String(k || '').startsWith('g:') ? gSig(k) : k;
+const evOf = k => EV.byKey[canonKey(k)];
+/* grammar book: looking up a key that is not stored returns the lesson stored under another key of the same signature */
+function makeGramBook() {
+  const sig = new Map(); let dirty = true;
+  return new Proxy({}, {
+    get(t, k) {
+      if (typeof k !== 'string' || Object.prototype.hasOwnProperty.call(t, k) || !k.startsWith('g:')) return t[k];
+      if (dirty) { sig.clear(); for (const kk of Object.keys(t).sort()) { const s = gSig(kk); if (!sig.has(s)) sig.set(s, kk); } dirty = false; }
+      const a = sig.get(gSig(k)); return a ? t[a] : undefined;
+    },
+    set(t, k, v) { t[k] = v; dirty = true; return true; },
+    deleteProperty(t, k) { delete t[k]; dirty = true; return true; }
+  });
+}
+/* one entry per concept when listing the grammar book */
+const gramKeysUnique = () => { const seen = new Set(); return Object.keys(APP.gram).sort().filter(k => { const s = gSig(k); if (seen.has(s)) return false; seen.add(s); return true; }); };
+
 /* ---------- event log ---------- */
 /* Every learning action is an immutable event with a unique id. Knowledge states,
    review schedules and progress are recomputed from events, so merging two devices
@@ -127,7 +151,7 @@ function evDocFor(dev, day) {
 function ingest(e) {
   if (!e || !e.id || EV.ids.has(e.id)) return false;
   EV.ids.add(e.id); EV.list.push(e);
-  (e.keys || []).forEach(k => { (EV.byKey[k] ||= []).push(e); delete EV.cache[k]; });
+  (e.keys || []).forEach(k => { const c = canonKey(k); (EV.byKey[c] ||= []).push(e); delete EV.cache[c]; });
   if (e.sid) (EV.bySid[e.sid] ||= []).push(e);
   return true;
 }
@@ -159,13 +183,13 @@ const sidEvents = (sid, ty) => (EV.bySid[sid] || []).filter(e => !ty || e.ty ===
    dims: meaning | spelling | listening (vocab) · def | apply (grammar) */
 const TEACH_CTX = new Set(['teach', 'check', 'prereq']);
 function keyEvents(key, dim) {
-  const all = EV.byKey[key] || [];
+  const all = EV.byKey[canonKey(key)] || [];
   if (!dim) return all;
   return all.filter(e => !e.dim ? (dim === 'meaning' || dim === 'apply' || dim === 'read') : e.dim === dim);
 }
 function knowledge(key, dim) {
   const ck = key + '|' + (dim || '');
-  const c = EV.cache[key]?.[ck]; if (c) return c;
+  const ck0 = canonKey(key); const c = EV.cache[ck0]?.[ck]; if (c) return c;
   const evs = keyEvents(key, dim).slice().sort((a, b) => a.t - b.t);
   let st = 'unseen', right = 0, wrong = 0, hints = 0, teachT = 0, teachSid = null, firstBad = false, lastWrong = 0, lastT = 0;
   const errs = {};
@@ -209,7 +233,7 @@ function knowledge(key, dim) {
   }
   if (st === 'independent' && srs && now() > srs.due + Math.max(DAY, IV[srs.stage] * DAY * 0.5)) st = 'stale';
   const out = { st, right, wrong, hints, firstBad, lastWrong, lastT, errs, srs, n: evs.length };
-  (EV.cache[key] ||= {})[ck] = out;
+  (EV.cache[ck0] ||= {})[ck] = out;
   return out;
 }
 const kLabel = st => KSTATE[st] || st;

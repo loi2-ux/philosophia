@@ -17,6 +17,7 @@ function paperStatus(p, st) {
   if (!st) return ['', '불러오는 중'];
   if (!st.n) return ['err', '문장 없음'];
   if (APP.env === 'pwa') return st.ready ? (st.ready === st.n ? ['ok', '전체 학습 자료 준비 완료'] : ['part', '일부 오프라인 학습 가능']) : ['wait', '학습 자료 없음 — 온라인 앱에서 준비 필요'];
+  if (p.ext) return st.ready ? ['part', `ChatGPT 담당 · 준비된 문장 ${st.ready}/${st.n}`] : ['wait', 'ChatGPT 담당 — Claude 자동 준비 꺼짐'];
   if (st.full === st.n && APP.outline[p.id]?.complete) return ['ok', '전체 학습 자료 준비 완료'];
   const busy = PREP.cur && PREP.cur.pid === p.id;
   if (PREP.state === 'offline') return ['wait', '인터넷 연결 대기 중'];
@@ -38,7 +39,7 @@ function upcomingKeys() {
   for (let j = i; j < Math.min(T.s.length, i + 30); j++) { const m = APP.mat[c.pid + '_' + T.s[j].id]; if (!m) continue; Object.values(m.W?.tok || {}).forEach(t => out.set(t.key, (out.get(t.key) || 0) + 1)); (m.G?.gram || []).forEach(g => out.set(g.key, (out.get(g.key) || 0) + 1)); }
   return out;
 }
-function todaySuccess(key) { const t0 = startOfDay(); return (EV.byKey[key] || []).some(e => e.ty === 'ans' && e.ok && e.t >= t0 && !TEACH_CTX.has(e.ctx)); }
+function todaySuccess(key) { const t0 = startOfDay(); return (evOf(key) || []).some(e => e.ty === 'ans' && e.ok && e.t >= t0 && !TEACH_CTX.has(e.ctx)); }
 function dueList() {
   const lim = endOfToday(); const up = upcomingKeys(); const curLang = APP.papers[APP.st.cursor?.pid]?.lang;
   const out = [];
@@ -50,9 +51,9 @@ function dueList() {
     const score = over * 2 + k.wrong * 1.5 + (['wrong', 'stale', 'learning', 'unknown'].includes(k.st) ? 3 : k.st === 'hint' ? 2 : 0) + Math.min(4, up.get(key) || 0) + (lang === curLang ? 2 : 0) + (type === 's' ? 1 : 0);
     out.push({ key, type, dim, score, k });
   };
-  Object.keys(APP.lex).forEach(k => { if (EV.byKey[k]) consider(k, 'v', 'meaning'); });
-  if (APP.st.settings.listenRev) Object.keys(APP.lex).forEach(k => { if ((EV.byKey[k] || []).some(e => e.dim === 'listening')) consider(k, 'v', 'listening'); });
-  Object.keys(APP.gram).forEach(k => { if (EV.byKey[k]) consider(k, 'g'); });
+  Object.keys(APP.lex).forEach(k => { if (evOf(k)) consider(k, 'v', 'meaning'); });
+  if (APP.st.settings.listenRev) Object.keys(APP.lex).forEach(k => { if ((evOf(k) || []).some(e => e.dim === 'listening')) consider(k, 'v', 'listening'); });
+  gramKeysUnique().forEach(k => { if (evOf(k)) consider(k, 'g'); });
   const sk = fnSkipSet(); Object.keys(EV.byKey).filter(k => k.startsWith('s:') && !sk.has(k.split(':')[2])).forEach(k => consider(k, 's'));
   return out.sort((a, b) => b.score - a.score);
 }
@@ -110,7 +111,7 @@ ACT.paperMore = el => {
   sheet(`<h3>${esc(p.title)}</h3><p class="mut sm">${esc([p.author, p.year, p.journal, p.vol, p.pages && 'pp. ' + p.pages].filter(Boolean).join(' · '))}</p>
   ${html ? `<p class="mut sm">${esc([p.firstPub && '최초 게시 ' + p.firstPub, p.revised && '개정 ' + p.revised].filter(Boolean).join(' · '))}</p>` : ''}
   ${p.missing?.length ? `<div class="card warnbox"><p class="lab">빠진 파일</p><ul>${p.missing.map(m => `<li>${esc(m.label)}</li>`).join('')}</ul></div>` : ''}
-  <div class="table list">${p.status === 'ready' && (F.toc || []).length ? `<button class="trow" data-act="tocOpen" data-p="${p.id}">목차</button>` : ''}${F.refs || (F.extras || []).length ? `<button class="trow" data-act="refsOpen" data-p="${p.id}">참고문헌·부록</button>` : ''}${html ? `<button class="trow" data-act="srcInfo" data-p="${p.id}">출처·저작권</button>` : ''}${st?.fall ? `<button class="trow" data-act="fnAll" data-p="${p.id}" data-on="${st.fskip < st.fall ? 1 : 0}">${st.fskip < st.fall ? '각주 모두 건너뛰기' : '각주 모두 다시 포함'}</button>` : ''}${html && APP.env === 'artifact' ? `<label class="trow file" role="button" tabindex="0">빠진 파일 추가 (각주·보충자료·그림)<input type="file" multiple accept=".html,.htm,.xhtml,text/html,image/*" data-in="addMissing" data-p="${p.id}" hidden></label>` : ''}${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}${APP.env === 'artifact' ? `<button class="trow" data-act="exportPaper" data-p="${p.id}"><span>이 항목 보내기 (휴대폰·iPad)</span><span class="mut sm">${p.sentAt ? '보냄 ' + fmtDate(p.sentAt) : ''}</span></button>${p.purged ? `<button class="trow" data-act="unpurge" data-p="${p.id}">온라인에서 다시 준비하기</button>` : `<button class="trow" data-act="purgePaper" data-p="${p.id}">온라인 교재 비우기 (보낸 뒤 공간 확보)</button>`}` : `<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>`}${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
+  <div class="table list">${p.status === 'ready' && (F.toc || []).length ? `<button class="trow" data-act="tocOpen" data-p="${p.id}">목차</button>` : ''}${F.refs || (F.extras || []).length ? `<button class="trow" data-act="refsOpen" data-p="${p.id}">참고문헌·부록</button>` : ''}${html ? `<button class="trow" data-act="srcInfo" data-p="${p.id}">출처·저작권</button>` : ''}${st?.fall ? `<button class="trow" data-act="fnAll" data-p="${p.id}" data-on="${st.fskip < st.fall ? 1 : 0}">${st.fskip < st.fall ? '각주 모두 건너뛰기' : '각주 모두 다시 포함'}</button>` : ''}${html && APP.env === 'artifact' ? `<label class="trow file" role="button" tabindex="0">빠진 파일 추가 (각주·보충자료·그림)<input type="file" multiple accept=".html,.htm,.xhtml,text/html,image/*" data-in="addMissing" data-p="${p.id}" hidden></label>` : ''}${p.status === 'ready' ? `<button class="trow" data-act="editPaper" data-p="${p.id}">원문 검토</button>` : ''}${st && st.n && st.learned === st.n ? `<button class="trow" data-act="examPaper" data-p="${p.id}">완독 종합 시험</button>` : ''}${APP.env === 'artifact' ? `<button class="trow" data-act="exportPaper" data-p="${p.id}"><span>이 항목 보내기 (휴대폰·iPad)</span><span class="mut sm">${p.sentAt ? '보냄 ' + fmtDate(p.sentAt) : ''}</span></button><button class="trow" data-act="toggleExt" data-p="${p.id}"><span>${p.ext ? 'Claude 자동 준비 다시 켜기' : 'ChatGPT가 준비 (Claude 자동 준비 끄기)'}</span><span class="mut sm">${p.ext ? 'ChatGPT 담당' : ''}</span></button>${p.purged ? `<button class="trow" data-act="unpurge" data-p="${p.id}">온라인에서 다시 준비하기</button>` : `<button class="trow" data-act="purgePaper" data-p="${p.id}">온라인 교재 비우기 (보낸 뒤 공간 확보)</button>`}` : `<button class="trow" data-act="exportPaper" data-p="${p.id}">내보내기</button>`}${APP.env === 'artifact' ? `<button class="trow warnc" data-act="delPaper" data-p="${p.id}">삭제</button>` : ''}</div>`);
 };
 ACT.tocOpen = async el => { const pid = el.dataset.p; await loadPaperData(pid); tocSheet(pid); };
 function tocSheet(pid) {
@@ -163,6 +164,8 @@ ACT.purgePaper = async el => {
   p.purged = now(); p.u = now(); save('papers', p.id, p); WQ.full = false; PREP.kick();
   toast(`교재 ${keys.length}개를 비웠습니다. 이 자리에 다음 항목이 준비됩니다.`); render();
 };
+/* hand an item to another AI: Claude's automatic preparation skips it (a sentence opened by hand is still prepared on demand) */
+ACT.toggleExt = el => { const p = APP.papers[el.dataset.p]; p.ext = p.ext ? '' : 'chatgpt'; p.u = now(); save('papers', p.id, p); closeSheet(); PREP.kick(); toast(p.ext ? '이 항목은 ChatGPT가 준비합니다. Claude 자동 준비에서 뺐어요.' : 'Claude가 이 항목을 다시 자동으로 준비합니다.'); render(); };
 ACT.unpurge = el => { const p = APP.papers[el.dataset.p]; p.purged = 0; p.u = now(); save('papers', p.id, p); closeSheet(); PREP.kick(); toast('이 항목을 온라인에서 다시 준비합니다'); render(); };
 
 /* upload (online only) */
@@ -333,7 +336,7 @@ function statsPanel() {
   const papers = Object.values(APP.papers).filter(p => !p.del);
   const doneEv = EV.list.filter(e => e.ty === 'done'); const doneSet = new Set(doneEv.map(e => e.sid));
   const completed = papers.filter(p => { const st = paperStats(p); return st && st.n && st.learned === st.n; }).length;
-  const vk = Object.keys(APP.lex).filter(k => EV.byKey[k]); const gk = Object.keys(APP.gram).filter(k => EV.byKey[k]);
+  const vk = Object.keys(APP.lex).filter(k => evOf(k)); const gk = gramKeysUnique().filter(k => evOf(k));
   const was = ks => ks.filter(k => knowledge(k).firstBad).length; const now_ = ks => ks.filter(k => knowledge(k).firstBad && isSolid(knowledge(k))).length;
   const secs = EV.list.filter(e => e.ty === 'time').reduce((a, e) => a + (e.sec || 0), 0) + TIME.acc;
   const today = EV.list.filter(e => e.ty === 'time' && e.day === dayStr()).reduce((a, e) => a + (e.sec || 0), 0) + TIME.acc;
@@ -382,7 +385,7 @@ function rToday() {
   return `<section class="panel rcard"><div class="rtop"><span class="mut">${RV.i + 1}/${RV.q.length}</span>${bar(RV.i, RV.q.length)}<button class="btn xs line" data-act="rvSkip">건너뛰기</button></div>${reviewCard(it)}</section>`;
 }
 ACT.rvSkip = () => { RV.i++; RV.st = null; stopSpeech(); render(); };
-function modeHistory(key) { const h = {}; (EV.byKey[key] || []).forEach(e => { if (e.mode) h[e.mode] = e.t; }); return h; }
+function modeHistory(key) { const h = {}; (evOf(key) || []).forEach(e => { if (e.mode) h[e.mode] = e.t; }); return h; }
 function chooseMode(key, modes) { const h = modeHistory(key); return modes.slice().sort((a, b) => (h[a] || 0) - (h[b] || 0))[0]; }
 function sentOf(key) { const [, pid, sid] = key.split(':'); const T = APP.text[pid]; if (!T) return null; const s = T.s[T.idx.get(sid)]; return s ? { p: APP.papers[pid], s, m: APP.mat[pid + '_' + sid] } : null; }
 function vModes(L, dim) {
@@ -486,7 +489,7 @@ ACT.rvStruct = () => { const it = RV.q[RV.i]; const so = sentOf(it.key); const S
 /* books */
 function rVocab() {
   const f = APP.ui.vf || (APP.ui.vf = { lang: '', q: '', term: false, sort: 'recent' });
-  let list = Object.values(APP.lex).filter(L => EV.byKey[L.key] || (L.senses || []).length);
+  let list = Object.values(APP.lex).filter(L => evOf(L.key) || (L.senses || []).length);
   if (f.lang) list = list.filter(L => L.lang === f.lang); if (f.term) list = list.filter(L => L.term);
   if (f.q) { const q = f.q.toLowerCase(); list = list.filter(L => L.lemma.toLowerCase().includes(q) || (L.basic || '').includes(f.q)); }
   const K = L => knowledge(L.key, 'meaning');
@@ -497,10 +500,10 @@ function rVocab() {
   <div class="table">${list.slice(0, 300).map(L => { const k = K(L); return `<button class="trow" data-act="lexOpen" data-k="${esc(L.key)}"><b lang="${L.lang}">${esc(L.lemma)}</b><span>${esc(L.basic || '')}</span><span class="mut sm">${esc(L.pos || '')}${L.term ? ' · 철학 용어' : ''} · 등장 ${L.senses?.length || 0}</span><span class="tag st-${k.st}">${kLabel(k.st)}</span><span class="mut sm">${k.srs ? '복습 ' + fmtDate(k.srs.due) : ''}</span></button>`; }).join('')}</div>${list.length > 300 ? '<p class="mut">검색으로 좁혀 보세요(300개까지 표시)</p>' : ''}</section>`;
 }
 IN.vf = el => { APP.ui.vf[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; clearTimeout(IN.vf.t); IN.vf.t = setTimeout(render, el.tagName === 'INPUT' && el.type !== 'checkbox' ? 300 : 0); };
-ACT.lexOpen = el => { const key = el.dataset.k; const L = APP.lex[key]; const k = knowledge(key, 'meaning'); const ev = (EV.byKey[key] || []).filter(e => e.ty === 'ans'); sheet(lexCard(key, { lang: L.lang }) + `<div class="card"><p class="lab">기록</p><p>처음 학습 ${fmtDate((EV.byKey[key] || [])[0]?.t)} · 마지막 복습 ${fmtDate(k.srs?.last)} · 다음 복습 ${fmtDate(k.srs?.due)}</p><p>정답 ${ev.filter(e => e.ok).length} · 오답 ${ev.filter(e => e.ok === false).length}${Object.keys(k.errs).length ? ' · 반복 오류: ' + Object.entries(k.errs).map(([e, n]) => esc(e) + ' ' + n).join(', ') : ''}</p></div>`, { wide: true }); };
+ACT.lexOpen = el => { const key = el.dataset.k; const L = APP.lex[key]; const k = knowledge(key, 'meaning'); const ev = (evOf(key) || []).filter(e => e.ty === 'ans'); sheet(lexCard(key, { lang: L.lang }) + `<div class="card"><p class="lab">기록</p><p>처음 학습 ${fmtDate((evOf(key) || [])[0]?.t)} · 마지막 복습 ${fmtDate(k.srs?.last)} · 다음 복습 ${fmtDate(k.srs?.due)}</p><p>정답 ${ev.filter(e => e.ok).length} · 오답 ${ev.filter(e => e.ok === false).length}${Object.keys(k.errs).length ? ' · 반복 오류: ' + Object.entries(k.errs).map(([e, n]) => esc(e) + ' ' + n).join(', ') : ''}</p></div>`, { wide: true }); };
 function rGram() {
   const f = APP.ui.gf || (APP.ui.gf = { lang: '' });
-  let list = Object.values(APP.gram); if (f.lang) list = list.filter(g => g.lang === f.lang);
+  let list = gramKeysUnique().map(k => APP.gram[k]); if (f.lang) list = list.filter(g => g.lang === f.lang);
   const lv = {}; list.forEach(g => (lv[g.level || 3] ||= []).push(g));
   return `<section class="panel"><h2>문법장</h2>
   <div class="filters"><select data-in="gf" data-k="lang"><option value="">모든 언어</option>${Object.entries(LANGS).map(([k, v]) => `<option value="${k}" ${f.lang === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
@@ -510,14 +513,14 @@ IN.gf = el => { APP.ui.gf[el.dataset.k] = el.value; render(); };
 ACT.gramOpen = el => {
   const g = APP.gram[el.dataset.k]; const k = knowledge(g.key); const lang = g.lang;
   const occ = []; for (const m of Object.values(APP.mat)) for (const x of m.G?.gram || []) if (x.key === g.key) { const T = APP.text[m.pid]; const s = T?.s[T.idx.get(m.sid)]; if (s) occ.push({ span: x.span, here: x.here, sent: cleanT(s.t), p: APP.papers[m.pid] }); }
-  const miss = (EV.byKey[g.key] || []).filter(e => e.ok === false || (e.ty === 'err' && e.certain));
+  const miss = (evOf(g.key) || []).filter(e => e.ok === false || (e.ty === 'err' && e.certain));
   sheet(`<h3>${esc(g.name)}</h3><p class="mut">${esc(g.cat || '')} · 난이도 ${esc(g.level)} · <span class="tag st-${k.st}">${kLabel(k.st)}</span> · 적용: ${kLabel(knowledge(g.key, 'apply').st)}</p>
   <div class="kv"><span>정의</span><div>${esc(g.def)}</div></div><div class="kv"><span>왜</span><div>${esc(g.why)}</div></div><div class="kv"><span>사용 원리</span><div>${esc(g.how)}</div></div>
   ${(g.prereq || []).length ? `<div class="kv"><span>선행 문법</span><div>${g.prereq.map(p => APP.gram[p.key] ? `<button class="chip" data-act="gramOpen" data-k="${esc(p.key)}">${esc(APP.gram[p.key].name)} · ${kLabel(knowledge(p.key).st)}</button>` : `<span class="chip">${esc(p.name)}</span>`).join(' ')}</div></div>` : ''}
   ${(g.related || []).length ? `<div class="kv"><span>관련 문법</span><div>${g.related.map(p => APP.gram[p.key] ? `<button class="chip" data-act="gramOpen" data-k="${esc(p.key)}">${esc(APP.gram[p.key].name)}</button>` : `<span class="chip">${esc(p.name)}</span>`).join(' ')}</div></div>` : ''}
   <div class="kv"><span>쉬운 예문</span><div>${(g.ex || []).map(e => `<p lang="${lang}"><b>${esc(e.t)}</b> ${mini(e.t, lang)} ${esc(e.ko)}</p>`).join('')}</div></div>
   ${occ.length ? `<div class="kv"><span>논문 속 예문</span><div>${occ.slice(0, 6).map(o => `<p lang="${lang}">${esc(o.sent)}</p><p class="mut sm">"${esc(o.span)}" — ${esc(o.here)}</p>`).join('<hr>')}</div></div>` : ''}
-  <div class="kv"><span>기록</span><div>처음 학습 ${fmtDate((EV.byKey[g.key] || [])[0]?.t)} · 다음 복습 ${fmtDate(k.srs?.due)} · 틀린 횟수 ${miss.length}${Object.keys(k.errs).length ? ' · 반복 오류: ' + Object.entries(k.errs).map(([e, n]) => esc(e) + ' ' + n).join(', ') : ''}${miss.length >= 2 && (g.prereq || []).length ? '<p class="note">여러 번 틀렸습니다. 위 선행 문법의 상태도 확인해 보세요.</p>' : ''}</div></div>`, { wide: true });
+  <div class="kv"><span>기록</span><div>처음 학습 ${fmtDate((evOf(g.key) || [])[0]?.t)} · 다음 복습 ${fmtDate(k.srs?.due)} · 틀린 횟수 ${miss.length}${Object.keys(k.errs).length ? ' · 반복 오류: ' + Object.entries(k.errs).map(([e, n]) => esc(e) + ' ' + n).join(', ') : ''}${miss.length >= 2 && (g.prereq || []).length ? '<p class="note">여러 번 틀렸습니다. 위 선행 문법의 상태도 확인해 보세요.</p>' : ''}</div></div>`, { wide: true });
 };
 function rSent() {
   const done = EV.list.filter(e => e.ty === 'done'); const seen = new Set(); const rows = [];
@@ -528,7 +531,7 @@ function rSent() {
 ACT.reopen = el => { setCursor(el.dataset.p, el.dataset.s, 'first'); go('read'); };
 function rApply() {
   const keys = new Set([...Object.keys(EV.byKey)]); const items = [];
-  for (const m of Object.values(APP.mat)) for (const a of m.X?.apply || []) if ((a.keys || []).some(k => keys.has(k)) && EV.bySid[m.sid]?.some(e => e.ty === 'done')) items.push(a);
+  for (const m of Object.values(APP.mat)) for (const a of m.X?.apply || []) if ((a.keys || []).some(k => keys.has(canonKey(k))) && EV.bySid[m.sid]?.some(e => e.ty === 'done')) items.push(a);
   if (!APP.ui.ap || APP.ui.ap.used >= items.length) APP.ui.ap = { list: shuffle(items).slice(0, 10), i: 0, used: 0 };
   const A = APP.ui.ap; const a = A.list[A.i];
   if (!a) return `<section class="panel"><h2>응용 문제</h2><p class="mut">아직 문제가 없어요.</p></section>`;
@@ -648,8 +651,8 @@ ACT.persist = async () => { try { APP.persisted = await navigator.storage.persis
 ACT.exp = async el => {
   const k = el.dataset.k;
   if (k === 'all') { for (const p of Object.values(APP.papers)) if (p.status === 'ready' && !p.del) await loadPaperData(p.id); flushTime(); const pack = await buildPack({ since: 0, backup: true }); return deliverFile(`philosophia-backup-${dayStr()}.json`, JSON.stringify(pack)); }
-  if (k === 'vocab') { const rows = Object.values(APP.lex).map(L => { const km = knowledge(L.key, 'meaning'); return { ...L, state: { meaning: km.st, spelling: knowledge(L.key, 'spelling').st, listening: knowledge(L.key, 'listening').st }, right: km.right, wrong: km.wrong, errors: km.errs, firstStudied: (EV.byKey[L.key] || [])[0]?.t || null, lastReview: km.srs?.last || null, nextReview: km.srs?.due || null }; }); return deliverFile(`philosophia-vocab-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
-  if (k === 'gram') { const rows = Object.values(APP.gram).map(g => { const kk = knowledge(g.key); return { ...g, state: kk.st, apply: knowledge(g.key, 'apply').st, wrong: kk.wrong, errors: kk.errs, firstStudied: (EV.byKey[g.key] || [])[0]?.t || null, nextReview: kk.srs?.due || null }; }); return deliverFile(`philosophia-grammar-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
+  if (k === 'vocab') { const rows = Object.values(APP.lex).map(L => { const km = knowledge(L.key, 'meaning'); return { ...L, state: { meaning: km.st, spelling: knowledge(L.key, 'spelling').st, listening: knowledge(L.key, 'listening').st }, right: km.right, wrong: km.wrong, errors: km.errs, firstStudied: (evOf(L.key) || [])[0]?.t || null, lastReview: km.srs?.last || null, nextReview: km.srs?.due || null }; }); return deliverFile(`philosophia-vocab-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
+  if (k === 'gram') { const rows = Object.values(APP.gram).map(g => { const kk = knowledge(g.key); return { ...g, state: kk.st, apply: knowledge(g.key, 'apply').st, wrong: kk.wrong, errors: kk.errs, firstStudied: (evOf(g.key) || [])[0]?.t || null, nextReview: kk.srs?.due || null }; }); return deliverFile(`philosophia-grammar-${dayStr()}.json`, JSON.stringify(rows, null, 1)); }
   if (k === 'log') { flushTime(); return deliverFile(`philosophia-log-${dayStr()}.json`, JSON.stringify({ app: 'PHILOSOPHIA', kind: 'log', made: now(), events: EV.list }, null, 0)); }
 };
 setInterval(() => { const el = $('#storeEst'); if (el && navigator.storage?.estimate && !el.textContent) navigator.storage.estimate().then(e => { el.textContent = `· ${(e.usage / 1048576).toFixed(1)}MB 사용`; }).catch(() => {}); }, 1500);
