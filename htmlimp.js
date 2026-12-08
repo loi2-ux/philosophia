@@ -138,7 +138,11 @@ function htmlInfo(name, raw) {
   const notesHead = firstH.match(/^Notes to\s+(.+)$/i) || ttl.match(/^\s*Notes to\s+(.+)$/i);
   const noteEls = doc.querySelectorAll('[id^="note-"],[name^="note-"],[id^="note"],[name^="note"]').length;
   const isMainLike = !!(doc.getElementById('main-text') || doc.getElementById('preamble') || doc.getElementById('pubinfo'));
-  if (/^notes?\.html?$/i.test(tail) || /(^|[\s_-])notes?([\s_.-]|$)|notes to/i.test(name) || /^\s*Notes to\b/i.test(ttl) || notesHead || (!isMainLike && noteEls >= 1)) role = 'notes';
+  const paras = (ae || doc.body)?.querySelectorAll('p').length || 0;
+  if (/^notes?\.html?$/i.test(tail) || /(^|[\s_-])notes?([\s_.-]|$)|notes to/i.test(name) || /^\s*Notes to\b/i.test(ttl) || notesHead) role = 'notes';
+  // a SEP supplement may carry a few numbered notes of its own; it is still a supplement
+  else if (/^Supplement to\b/i.test(h1) || /^Supplement to\b/i.test(firstH) || (slug && tail && !/^(index|notes?)\.html?$/i.test(tail))) role = 'supp';
+  else if (!isMainLike && noteEls >= 1 && noteEls * 2 >= paras) role = 'notes';
   else if (sep && !doc.getElementById('main-text') && !doc.getElementById('preamble') && !doc.getElementById('pubinfo')) role = 'supp';
   else if (slug && tail && !/^index\.html?$/i.test(tail)) role = 'supp';
   const cleanTitle = t => t.replace(/\s*\((?:The\s+)?Stanford Encyclopedia of Philosophy(?:\/[^)]*)?\)\s*$/i, '').replace(/^Notes to\s+/i, '').replace(/^Supplement to\s+/i, '').trim();
@@ -315,11 +319,11 @@ async function importHtmlFiles(files, meta, onp, opts = {}) {
   if (opts.target) {
     const tp = APP.papers[opts.target]; await loadPaperData(tp.id);
     // adding to an existing entry: a page with numbered notes is its notes page, whatever it looked like
-    const nInfo = infos.find(i => i.role === 'notes') || infos.find(i => readNotesDoc(i).size > 0);
+    const nInfo = infos.find(i => i.role === 'notes') || infos.find(i => i.role !== 'supp' && readNotesDoc(i).size > 0); // a supplement with its own numbered notes is still a supplement
     const g = { notes: nInfo || null, supps: infos.filter(i => i !== nInfo && i.role === 'supp') };
     orphans = [];
     if (g.notes && tp.kind === 'html') { attachNotes(tp, g.notes); notices.push('각주 파일을 연결했습니다'); }
-    for (const s of g.supps) made.push(await makeSupp(s, tp, meta));
+    for (const s of g.supps) made.push(await makeSupp(s, tp, meta, g.notes));
     if (imgs.length) notices.push(await saveAssets(tp.id, imgs));
     refreshMissing(tp); return { made: [tp, ...made], notices };
   }
@@ -347,17 +351,17 @@ async function importHtmlFiles(files, meta, onp, opts = {}) {
     APP.text[pid] = { s: R.sents, idx: new Map() };
     APP.fn[pid] = { pid, kind: 'html', notes: [], heads: [], toc: R.toc, blocks: R.blocks, fnmap: R.fnmap, refs: R.X.refs, extras: R.X.extras };
     saveText(pid); made.push(p);
-    for (const s of g.supps) made.push(await makeSupp(s, p, meta));
+    for (const s of g.supps) made.push(await makeSupp(s, p, meta, g.notes));
     if (imgs.length) notices.push(await saveAssets(pid, imgs));
     refreshMissing(p);
   }
   for (const o of orphans) notices.push(`${o.name}: 어느 항목의 ${o.role === 'notes' ? '각주' : '보충자료'}인지 찾지 못했습니다. 항목의 ··· → 빠진 파일 추가로 넣어 주세요.`);
   return { made, notices };
 }
-async function makeSupp(info, parent, meta) {
+async function makeSupp(info, parent, meta, notesInfo = null) { // SEP supplements share the entry's notes page
   const dup = Object.values(APP.papers).find(p => !p.del && p.parent === parent.id && p.suppOf === info.tail);
   const prevT = dup ? (await loadPaperData(dup.id), APP.text[dup.id]) : null;
-  const R = buildHtmlPaper(info, null, parent.lang, prevT);
+  const R = buildHtmlPaper(info, notesInfo, parent.lang, prevT);
   const pid = dup ? dup.id : uid('p'); const old = dup || {};
   const p = APP.papers[pid] = { ...old, id: pid, kind: 'html', parent: parent.id, suppOf: info.tail, author: parent.author, title: info.title || info.tail, titleKo: old.titleKo || '', year: parent.year, journal: parent.journal, url: info.url || '', slug: parent.slug, copyright: parent.copyright, source: info.name, lang: R.lang, pageStart: 1, added: old.added || now(), u: now(), status: R.sents.length ? 'ready' : 'noText', scanned: [], heads: 0, links: { notes: R.needNotes, supp: [] }, unplaced: R.unplaced };
   APP.text[pid] = { s: R.sents, idx: new Map() };
