@@ -98,12 +98,12 @@ VIEWS.read = () => {
     <div class="srchead"><h3 class="ptitle">${esc(x.p.title || x.p.author || '')}</h3><span class="srcmeta">${esc(whereOf(x))}${(APP.fn[x.p.id]?.toc || []).length ? ` · <button class="lnk" data-act="tocOpen" data-p="${x.p.id}">목차</button>` : ''} · <button class="lnk" data-act="noteQuick">노트</button></span></div>
     ${x.s.f ? `<div class="fnbar ${skipped ? 'off' : ''}"><span><b>각주 ${esc(x.s.f)}</b>${skipped ? ' · 건너뜀' : ''}</span><span class="row" style="margin:0;gap:4px">${skipped ? `<button class="btn xs line" data-act="fnSkip" data-f="${esc(x.s.f)}" data-on="0">다시 포함</button>` : `<button class="btn xs line" data-act="fnSkip" data-f="${esc(x.s.f)}" data-on="1">이 각주 건너뛰기</button>`}<button class="btn xs ghost" data-act="fnBack">본문으로</button></span></div>` : ''}
     ${blocksHTML(x, 'above')}
-    <div class="para" id="para" lang="${x.lang}">${paraSide(x, 'before', masked)}<span id="curmark" class="cur ${masked ? 'masked' : ''}">${esc(cleanT(x.s.t))}</span>${paraSide(x, 'after', masked)}
+    <div class="para flow" id="para" lang="${x.lang}">${paraSide(x, 'before', masked)}
       <div class="wcard" id="wcard">
         <div id="sent" class="sent ${masked ? 'masked' : ''} ${st === 'first' || APP.ui.pick ? 'marking' : ''}">${sentHTML(x, { marks, hl, showKnown: submitted && st !== 'first' })}</div>
         <div class="ihead"><span>해석</span><span><button class="arrow" data-act="gotoS" data-sid="${prev?.id || ''}" ${prev ? '' : 'disabled'} aria-label="이전 문장">←</button><button class="arrow" data-act="gotoS" data-sid="${next?.id || ''}" ${next ? '' : 'disabled'} aria-label="다음 문장">→</button></span></div>
         ${solo ? `<textarea id="interp1" data-in="draft" data-f="text" placeholder="나의 해석">${esc(draftOf(x).text)}</textarea>${firstTools(x)}` : `<p class="mine">${esc(firstText(x))}</p>`}
-      </div>
+      </div>${paraSide(x, 'after', masked)}
     </div>
     ${blocksHTML(x, 'below')}
     ${audioBar(x)}
@@ -128,6 +128,7 @@ function paraSide(x, side, masked) {
 }
 /* the working card floats just under the current sentence, over the faded text still to come */
 function placeCard() {
+  if (document.getElementById('para')?.classList.contains('flow')) return; // v1.8.3: the card sits in the text flow, always in the same place
   const p = document.getElementById('para'), c = document.getElementById('curmark'), w = document.getElementById('wcard'); if (!p || !c || !w) return;
   const lh = parseFloat(getComputedStyle(p).lineHeight) || 32; const pr = p.getBoundingClientRect(); const rects = c.getClientRects(); const last = rects[rects.length - 1] || c.getBoundingClientRect();
   let top = last.bottom - pr.top + lh * 0.45;

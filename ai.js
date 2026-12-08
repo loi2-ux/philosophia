@@ -21,13 +21,17 @@ function countUsage() {
   if (u.day !== d) { u.day = d; u.calls = 0; } u.calls++; u.total = (u.total || 0) + 1;
   clearTimeout(countUsage.t); countUsage.t = setTimeout(saveState, 5000);
 }
+const PREP_MODEL = 'claude-sonnet-5-5';
 async function aiCall(prompt, opts = {}) {
   if (!APP.cap.sample) throw { code: 'noai', message: '이 환경에서는 Claude 분석을 쓸 수 없습니다' };
   if (!navigator.onLine) throw { code: 'offline', message: '인터넷 연결이 없습니다' };
   const o = { modelTier: opts.tier || 'default' };
+  // v1.8.3: background preparation (no live text shown) runs on Sonnet to save usage; live answers keep the default model
+  if (!opts.onText && PREP_MODEL) o.model = PREP_MODEL;
   if (opts.onText) o.onText = opts.onText; if (opts.images) o.images = opts.images; if (opts.signal) o.signal = opts.signal;
   countUsage();
   const r = await APP.cap.sample(opts.raw ? prompt : SYS + '\n\n' + prompt, o);
+  if (r.modelApplied) APP.ui.lastModel = r.modelApplied;
   if (r.truncated) throw { code: 'truncated', message: '응답이 너무 길어 잘렸습니다' };
   return opts.raw ? r.text : parseJ(r.text);
 }

@@ -312,3 +312,8 @@ body{background-color:var(--bg);background-image:var(--weave),repeating-linear-g
 /* v1.8.2: the sentence just read sits on one line above, so the sentence to read now always starts in the same place */
 .para .pb{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mut);font-size:.92em;line-height:1.6;margin-bottom:2px}
 .para .pb::before{content:'✓ ';color:var(--mut)}
+
+/* v1.8.3: just-read line → the card (holding the sentence to read now) → what is still to come; the card never moves */
+.para.flow{min-height:0!important}
+.para.flow .wcard{position:static;margin:4px -6px 8px}
+.para.flow .pa{display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
