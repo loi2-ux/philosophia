@@ -299,3 +299,13 @@ body{background-color:var(--bg);background-image:var(--weave),repeating-linear-g
   .ftools .seg button{padding:6px 9px;font-size:14px}
   .ftools .row .btn{padding:10px 14px;font-size:15px}
 }
+
+/* v1.8.1 — joined marks across spaces, drag marking, fixed structure panel */
+.wj.m-unk{background:var(--warn)}.wj.m-subj{background:var(--vi)}.wj.m-verb{background:#3b74c9}.wj.m-pick{background:var(--cy)}.wj.m-uns{box-shadow:inset 0 -3px 0 var(--amber)}
+.sent.marking{touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.pager{border:1px solid var(--line);border-radius:14px;background:var(--s1);margin:10px 0 12px;overflow:hidden}
+.pghead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.pghead span{flex:1;text-align:center;font-size:15px}.pghead b{color:var(--mut);font-weight:600;margin-right:4px}
+.pgbody{height:min(46vh,420px);overflow-y:auto;padding:12px 14px;-webkit-overflow-scrolling:touch}
+.pgbody .big{margin-top:4px}.pgbody .build{margin:0;padding-left:20px}.pgbody .tree{margin:0}
+.dots{display:flex;justify-content:center;gap:6px;padding:7px 0 9px;border-top:1px solid var(--line)}.dots i{width:6px;height:6px;border-radius:50%;background:var(--line)}.dots i.on{background:var(--bp)}

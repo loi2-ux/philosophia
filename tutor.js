@@ -36,9 +36,13 @@ function sentHTML(x, o = {}) {
   const mk = o.marks || {}; const known = o.showKnown; const F = x.s.fmt || []; let off = 0;
   const wrap = (a, b, h) => { let out = h; for (const [p, q, tg] of F) if (p < b && q > a && tg !== 'math') { const t = { i: 'i', b: 'b', sup: 'sup', sub: 'sub', u: 'u', code: 'code' }[tg]; if (t) out = `<${t}>${out}</${t}>`; } return out; };
   const inMath = (a, b) => F.some(([p, q, tg]) => tg === 'math' && p <= a && q >= b);
-  return toks(x.s.t).map(t => {
+  const TK = toks(x.s.t);
+  const mkOf = i => ['unk', 'unsure', 'subj', 'verb', 'pick'].filter(m => mk[m]?.has(i));
+  // a run of marked words (has been renamed) is drawn as one piece: the space between them takes the mark too
+  const joinCls = j => { if (!/^\s+$/.test(TK[j].v)) return ''; const p = TK[j - 1], n = TK[j + 1]; if (p?.k !== 'w' || n?.k !== 'w') return ''; const c = mkOf(p.i).filter(m => mkOf(n.i).includes(m)); return c.length ? c.map(m => 'm-' + (m === 'unsure' ? 'uns' : m)).join(' ') : ''; };
+  return TK.map((t, j) => {
     const a = off, b = off + (t.k === 'f' ? t.v.length + 2 : t.v.length); off = b;
-    if (t.k === 'p') return wrap(a, b, inMath(a, b) ? `<span class="math">${esc(t.v)}</span>` : esc(t.v));
+    if (t.k === 'p') { const jc = joinCls(j); if (jc) return `<span class="wj ${jc}">${esc(t.v)}</span>`; return wrap(a, b, inMath(a, b) ? `<span class="math">${esc(t.v)}</span>` : esc(t.v)); }
     if (t.k === 'f') return `<sup class="fnm" data-act="fn" data-n="${esc(t.v)}" role="button" tabindex="0">${esc(t.v)}</sup>`;
     if (inMath(a, b)) return `<span class="math">${esc(t.v)}</span>`;
     const i = t.i; const c = ['w'];
@@ -96,7 +100,7 @@ VIEWS.read = () => {
     ${blocksHTML(x, 'above')}
     <div class="para" id="para" lang="${x.lang}">${paraSide(x, 'before', masked)}<span id="curmark" class="cur ${masked ? 'masked' : ''}">${esc(cleanT(x.s.t))}</span>${paraSide(x, 'after', masked)}
       <div class="wcard" id="wcard">
-        <div id="sent" class="sent ${masked ? 'masked' : ''} ${st === 'first' ? 'marking' : ''}">${sentHTML(x, { marks, hl, showKnown: submitted && st !== 'first' })}</div>
+        <div id="sent" class="sent ${masked ? 'masked' : ''} ${st === 'first' || APP.ui.pick ? 'marking' : ''}">${sentHTML(x, { marks, hl, showKnown: submitted && st !== 'first' })}</div>
         <div class="ihead"><span>해석</span><span><button class="arrow" data-act="gotoS" data-sid="${prev?.id || ''}" ${prev ? '' : 'disabled'} aria-label="이전 문장">←</button><button class="arrow" data-act="gotoS" data-sid="${next?.id || ''}" ${next ? '' : 'disabled'} aria-label="다음 문장">→</button></span></div>
         ${solo ? `<textarea id="interp1" data-in="draft" data-f="text" placeholder="나의 해석">${esc(draftOf(x).text)}</textarea>${firstTools(x)}` : `<p class="mine">${esc(firstText(x))}</p>`}
       </div>
@@ -136,9 +140,9 @@ function stageDone(x, k) {
   const has = ty => sesEv(x.s.id, x.ses, ty).length > 0;
   return { first: sesEv(x.s.id, x.ses, 'interp').some(e => e.kind === 'first'), diag: hasPlan(x), teach: hasPlan(x) && !curTeachKey(x), struct: has('structA'), re: has('reev'), ref: has('reveal'), dict: has('dict'), phil: has('philview'), final: has('done') }[k];
 }
-ACT.stage = el => { const x = LC(); stopSpeech(); APP.ui.pick = null; APP.ui.structShow = false; APP.ui.dictShow = false; x.c.stage = el.dataset.k; x.c.t = now(); saveState(); if (el.dataset.k === 'ref' && !stageDone(x, 'ref')) return revealRef(x); render(); };
+ACT.stage = el => { const x = LC(); stopSpeech(); APP.ui.pick = null; APP.ui.structShow = false; APP.ui.structPg = 0; APP.ui.dictShow = false; x.c.stage = el.dataset.k; x.c.t = now(); saveState(); if (el.dataset.k === 'ref' && !stageDone(x, 'ref')) return revealRef(x); render(); };
 function setStage(x, k) { APP.ui.pick = null; x.c.stage = k; x.c.t = now(); saveState(); render(); $('.lesson')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
-ACT.gotoS = el => { const sid = el.dataset.sid; if (!sid) return; const x = LC(); stopSpeech(); flushTime(); APP.ui = { ...APP.ui, pick: null, tk: null, q: null, structShow: false, dictShow: false, diagI: 0 }; setCursor(x.p.id, sid, 'first'); prepFocus(); render(); window.scrollTo(0, 0); };
+ACT.gotoS = el => { const sid = el.dataset.sid; if (!sid) return; const x = LC(); stopSpeech(); flushTime(); APP.ui = { ...APP.ui, pick: null, tk: null, q: null, structShow: false, structPg: 0, dictShow: false, diagI: 0 }; setCursor(x.p.id, sid, 'first'); prepFocus(); render(); window.scrollTo(0, 0); };
 function prepFocus() { if (IN_ARTIFACT && typeof PREP !== 'undefined') PREP.kick(); }
 function blocksHTML(x, where) {
   if (x.s.f) return ''; const F = APP.fn[x.p.id]; if (!F?.blocks?.length) return '';
@@ -169,10 +173,40 @@ const fnLegacy = el => { const x = LC(); const n = el.dataset.n; const notes = (
 function marksOf(x) { const d = draftOf(x); return { unk: new Set(d.unk), unsure: new Set(d.unsure), subj: new Set(d.subj), verb: new Set(d.verb) }; }
 function draftOf(x) { const D = APP.st.drafts || (APP.st.drafts = {}); return D[x.s.id + '|' + x.ses] || (D[x.s.id + '|' + x.ses] = { text: '', unk: [], unsure: [], subj: [], verb: [], re: '' }); }
 let draftT = 0; function saveDraft() { clearTimeout(draftT); draftT = setTimeout(saveState, 800); }
+/* marking by dragging across words: press on a word and slide along the line to mark (or unmark) every word passed */
+const DRAG = { on: false, start: -1, add: true, moved: false, suppress: 0 };
+const markMode = () => APP.ui.markMode || 'unk';
+const markCls = () => APP.ui.pick ? 'm-pick' : { unk: 'm-unk', unsure: 'm-uns', subj: 'm-subj', verb: 'm-verb' }[markMode()];
+function marking(x) { return x && APP.view === 'read' && (APP.ui.pick || (x.c.stage === 'first' && !sesEv(x.s.id, x.ses, 'interp').some(e => e.kind === 'first'))); }
+function markSet(x, i, add) {
+  if (APP.ui.pick) { const s = new Set(APP.ui.pick.sel); add ? s.add(i) : s.delete(i); APP.ui.pick.sel = [...s]; return; }
+  const arr = draftOf(x)[markMode()]; const k = arr.indexOf(i); if (add && k < 0) arr.push(i); if (!add && k >= 0) arr.splice(k, 1);
+}
+const isMarked = (x, i) => APP.ui.pick ? APP.ui.pick.sel.includes(i) : draftOf(x)[markMode()].includes(i);
+document.addEventListener('pointerdown', e => {
+  DRAG.suppress = 0; // a new touch: only the click that ends a drag is swallowed
+  const w = e.target.closest && e.target.closest('#sent .w'); if (!w) return; const x = LC(); if (!marking(x)) return;
+  DRAG.on = true; DRAG.start = Number(w.dataset.i); DRAG.add = !isMarked(x, DRAG.start); DRAG.moved = false; DRAG.last = DRAG.start; DRAG.orig = new Map();
+});
+document.addEventListener('pointermove', e => {
+  if (!DRAG.on) return; const el = document.elementFromPoint(e.clientX, e.clientY); const w = el && el.closest && el.closest('#sent .w'); if (!w) return;
+  const i = Number(w.dataset.i); if (i === DRAG.last) return; DRAG.last = i; const x = LC();
+  const [a, b] = [Math.min(DRAG.start, i), Math.max(DRAG.start, i)];
+  // words between the start and the finger take the new state; words left behind go back to how they were
+  for (const [k, was] of DRAG.orig) if (k < a || k > b) { markSet(x, k, was); $(`#sent .w[data-i="${k}"]`)?.classList.toggle(markCls(), was); DRAG.orig.delete(k); }
+  for (let k = a; k <= b; k++) { if (!DRAG.orig.has(k)) DRAG.orig.set(k, isMarked(x, k)); markSet(x, k, DRAG.add); $(`#sent .w[data-i="${k}"]`)?.classList.toggle(markCls(), DRAG.add); }
+  DRAG.moved = true;
+});
+document.addEventListener('pointerup', () => {
+  if (!DRAG.on) return; DRAG.on = false;
+  if (DRAG.moved) { const x = LC(); if (!APP.ui.pick) saveDraft(); DRAG.suppress = now(); render(); }
+});
+document.addEventListener('pointercancel', () => { DRAG.on = false; });
 ACT.tok = el => {
   const x = LC(); const i = Number(el.dataset.i);
   if (APP.view !== 'read') return;
-  if (APP.ui.pick) { const s = new Set(APP.ui.pick.sel); s.has(i) ? s.delete(i) : s.add(i); APP.ui.pick.sel = [...s]; el.classList.toggle('m-pick'); return; }
+  if (DRAG.suppress) { DRAG.suppress = 0; return; } // the click that ends a drag
+  if (APP.ui.pick) { const s = new Set(APP.ui.pick.sel); s.has(i) ? s.delete(i) : s.add(i); APP.ui.pick.sel = [...s]; render(); return; }
   if (x.c.stage === 'first') {
     const d = draftOf(x); const mode = APP.ui.markMode || 'unk'; const arr = d[mode]; const k = arr.indexOf(i);
     k >= 0 ? arr.splice(k, 1) : arr.push(i); saveDraft(); render(); return;
@@ -222,7 +256,7 @@ const STAGE_UI = {};
 STAGE_UI.first = (x) => {
   const d = draftOf(x); const done = sesEv(x.s.id, x.ses, 'interp').find(e => e.kind === 'first');
   const mm = APP.ui.markMode || 'unk';
-  if (done) return `<h3>최초 독해</h3><div class="card"><p class="lab">내 최초 해석</p><p>${esc(done.text || (done.giveup ? '(전혀 모르겠다고 답함)' : '(해석 없이 표시만 함)'))}</p></div><div class="row"><button class="btn" data-act="stage" data-k="diag">진단으로</button><button class="btn line" data-act="restartFirst">처음부터 다시 시도</button></div>`;
+  if (done) return `<h3>최초 독해</h3><div class="card"><p class="lab">내 최초 해석</p><p>${esc(done.text || (done.giveup ? '(전혀 모르겠다고 답함)' : '(해석 없이 표시만 함)'))}</p></div><div class="row"><button class="btn" data-act="stage" data-k="diag">다음</button><button class="btn line" data-act="restartFirst">처음부터 다시 시도</button></div>`;
   return `<h3>직접 해석해 보세요</h3>
   
   <div class="seg" role="group" aria-label="표시 도구">${[['unk', '모르는 단어'], ['unsure', '확신 없음'], ['subj', '주어'], ['verb', '동사']].map(([k, n]) => `<button class="${mm === k ? 'on' : ''} mk-${k}" data-act="markMode" data-k="${k}">${n} <small>${d[k].length || ''}</small></button>`).join('')}</div>
@@ -332,7 +366,7 @@ STAGE_UI.diag = (x) => {
     html += `<p class="mut sm">질문 ${i + 1}/${qs.length}</p>${qHTML(id, q, R[i])}`;
     if (R[i]) { const e = (x.m?.T?.errors || []).find(e => e.id === q.onWrong); html += `${!R[i].ok && e ? `<p class="mut">관련된 흔한 오해: ${esc(e.desc)}</p>` : ''}<button class="btn" data-act="diagNext">다음</button>`; }
   } else {
-    html += `<p>진단 질문을 마쳤습니다.</p><button class="btn go" data-act="makePlan">나에게 필요한 공부 보기</button>`;
+    html += `<p>진단 질문을 마쳤습니다.</p><button class="btn go" data-act="makePlan">다음</button>`;
   }
   return html;
 };
@@ -369,7 +403,7 @@ function diagSummary(x, first) {
   return `<h3>진단 결과</h3>${first.text ? `<div class="card"><p class="lab">내 최초 해석</p><p>${esc(first.text)}</p></div>` : ''}
   <p>${plan.length ? `지금 배울 것 ${plan.length}가지를 찾았습니다.` : '이 문장에서 따로 배울 것을 찾지 못했습니다. 구조 확인과 재해석으로 넘어갑니다.'}</p>
   <ul class="plan">${plan.map(k => `<li>${keyName(k)} <span class="tag">${kLabel(knowledge(k).st)}</span></li>`).join('')}</ul>
-  <div class="row"><button class="btn go" data-act="stage" data-k="${plan.length ? 'teach' : 'struct'}">${plan.length ? '교육 시작' : '문장 구조로'}</button><button class="btn line" data-act="rediag">진단 다시 하기</button></div>`;
+  <div class="row"><button class="btn go" data-act="stage" data-k="${plan.length ? 'teach' : 'struct'}">다음</button><button class="btn line" data-act="rediag">진단 다시 하기</button></div>`;
 }
 ACT.rediag = () => { const x = LC(); APP.ui.diagI = 0; APP.ui.diagRes = {}; E(x, 'replan', {}); render(); };
 function keyName(k) {
@@ -397,10 +431,10 @@ function curTeachKey(x) { const d = tdone(x); return planOf(x).find(k => !d.has(
 /* teaching */
 STAGE_UI.teach = (x) => {
   const plan = planOf(x); const d = tdone(x);
-  if (!plan.length) return `<h3>개인 교육</h3><p class="hint">${hasPlan(x) ? '배울 항목이 없습니다.' : '진단을 먼저 하면 필요한 것만 배웁니다.'}</p><div class="row"><button class="btn" data-act="stage" data-k="${hasPlan(x) ? 'struct' : 'diag'}">${hasPlan(x) ? '문장 구조로' : '진단으로'}</button></div>`;
+  if (!plan.length) return `<h3>개인 교육</h3><p class="hint">${hasPlan(x) ? '배울 항목이 없습니다.' : '진단을 먼저 하면 필요한 것만 배웁니다.'}</p><div class="row"><button class="btn go" data-act="stage" data-k="${hasPlan(x) ? 'struct' : 'diag'}">다음</button></div>`;
   const key = curTeachKey(x);
   const list = `<ol class="plan">${plan.map(k => `<li class="${d.has(k) ? 'done' : k === key ? 'cur' : ''}">${keyName(k)}</li>`).join('')}</ol>`;
-  if (!key) return `<h3>교육 완료</h3>${list}<button class="btn go" data-act="stage" data-k="struct">문장 구조로</button>`;
+  if (!key) return `<h3>교육 완료</h3>${list}<button class="btn go" data-act="stage" data-k="struct">다음</button>`;
   const tk = APP.ui.tk && APP.ui.tk.key === key ? APP.ui.tk : (APP.ui.tk = { key, page: 0, fails: 0, prereqDone: false, q: null });
   return `<h3>개인 교육 <span class="mut">${[...d].filter(k => plan.includes(k)).length + 1}/${plan.length}</span></h3>${list}<div class="teach">${key.startsWith('v:') ? teachVocab(x, key, tk) : teachGram(x, key, tk)}</div>
   <div class="row small"><button class="btn sm line" data-act="tSkip">이 항목 건너뛰기</button>${tk.phase !== 'check' ? `<button class="btn sm line" data-act="tKnow">이미 알아요 (확인 문제로 증명)</button>` : ''}</div>`;
@@ -527,14 +561,20 @@ STAGE_UI.struct = (x) => {
   const last = tries[tries.length - 1];
   const chunks = S.chunks || [];
   const tree = chunks.map(c => `<div class="node" style="--d:${Math.min(4, Number(c.depth) || 0)};--c:${ROLEC[c.role] || 'var(--mut)'}"><div class="nh"><b>${esc(c.label)}</b>${c.head ? `<span class="mut sm"> → ${esc((chunks.find(z => z.id === c.head) || {}).label || c.head)} 수식·연결</span>` : ''}</div><p lang="${x.lang}">${esc(c.t)} ${mini(c.t, x.lang)}</p><p class="mut sm">${esc(c.ko || '')}</p></div>`).join('');
+  const pages = [
+    ['핵심 골격', `<p class="mut sm">주어와 동사만 남기면</p><p lang="${x.lang}" class="big">${esc(S.core)} ${mini(S.core, x.lang)}</p><p class="mut">${esc(S.coreKo || '')}</p>`],
+    ['하나씩 덧붙이기', `<ol class="build">${(S.build || []).map(b => `<li><p lang="${x.lang}">${esc(b.t)} ${mini(b.t, x.lang)}</p><p class="mut sm">+ ${esc(b.add)}</p></li>`).join('')}</ol>`],
+    ['끊어 읽기', `<p class="chunks">${chunksOf(x).map((c, k) => `<button class="chunkbtn" data-act="say" data-t="${esc(c)}" data-l="${x.lang}" lang="${x.lang}">${esc(c)}</button>`).join('<span class="slash">/</span>')}</p><button class="btn sm ghost" data-act="sayChunks">끊어서 이어 듣기</button>`],
+    ['구성 요소와 수식 관계', `<div class="tree">${tree}</div><p class="legend">${[['subj', '주어'], ['verb', '동사'], ['obj', '목적어·보어'], ['mod', '수식어·구'], ['sub', '종속절·관계절']].map(([r, n]) => `<span style="--c:${ROLEC[r]}">${n}</span>`).join('')}</p>`]
+  ];
+  const pg = Math.max(0, Math.min(pages.length - 1, APP.ui.structPg || 0));
   return `<h3>문장 구조</h3>
-  ${last ? `<div class="card ${last.ok ? 'good' : ''}"><p>${last.ok ? '주어와 동사를 정확히 찾았습니다.' : '정답과 비교해 보세요. 위 문장에 정답 주어(파랑)와 동사(분홍)가 표시되어 있습니다.'}</p></div>` : ''}
-  <div class="card"><p class="lab">1. 핵심 골격 — 주어와 동사만</p><p lang="${x.lang}" class="big">${esc(S.core)} ${mini(S.core, x.lang)}</p><p class="mut">${esc(S.coreKo || '')}</p></div>
-  <div class="card"><p class="lab">2. 하나씩 덧붙이기</p><ol class="build">${(S.build || []).map(b => `<li><p lang="${x.lang}">${esc(b.t)} ${mini(b.t, x.lang)}</p><p class="mut sm">+ ${esc(b.add)}</p></li>`).join('')}</ol></div>
-  <div class="card"><p class="lab">3. 의미 단위로 끊어 읽기</p><p class="chunks">${chunksOf(x).map((c, k) => `<button class="chunkbtn" data-act="say" data-t="${esc(c)}" data-l="${x.lang}" lang="${x.lang}">${esc(c)}</button>`).join('<span class="slash">/</span>')}</p><button class="btn sm ghost" data-act="sayChunks">끊어서 이어 듣기</button></div>
-  <div class="card"><p class="lab">4. 구성 요소와 수식 관계</p><div class="tree">${tree}</div><p class="legend">${[['subj', '주어'], ['verb', '동사'], ['obj', '목적어·보어'], ['mod', '수식어·구'], ['sub', '종속절·관계절']].map(([r, n]) => `<span style="--c:${ROLEC[r]}">${n}</span>`).join('')}</p></div>
-  <div class="row"><button class="btn line" data-act="structRetry">다시 분석해 보기</button><button class="btn go" data-act="stage" data-k="re">다시 해석하기</button></div>`;
+  ${last ? `<p class="${last.ok ? 'good' : 'mut'} sm">${last.ok ? '주어와 동사를 정확히 찾았습니다.' : '위 문장에 정답 주어(파랑)와 동사(분홍)가 표시되어 있습니다.'}</p>` : ''}
+  <div class="pager"><div class="pghead"><button class="arrow" data-act="structPg" data-d="-1" ${pg ? '' : 'disabled'} aria-label="이전">←</button><span><b>${pg + 1}/${pages.length}</b> ${pages[pg][0]}</span><button class="arrow" data-act="structPg" data-d="1" ${pg < pages.length - 1 ? '' : 'disabled'} aria-label="다음 쪽">→</button></div>
+  <div class="pgbody" id="pgbody">${pages[pg][1]}</div><div class="dots">${pages.map((_, k) => `<i class="${k === pg ? 'on' : ''}"></i>`).join('')}</div></div>
+  <div class="row"><button class="btn line" data-act="structRetry">다시 분석해 보기</button><button class="btn go" data-act="stage" data-k="re">다음</button></div>`;
 };
+ACT.structPg = el => { APP.ui.structPg = Math.max(0, (APP.ui.structPg || 0) + Number(el.dataset.d)); render(); const b = $('#pgbody'); if (b) b.scrollTop = 0; };
 ACT.structPick = () => {
   const x = LC(); const sel = APP.ui.pick?.sel || [];
   if (!sel.length) { toast('단어를 눌러 표시하세요'); return; }
@@ -576,7 +616,7 @@ STAGE_UI.re = (x) => {
   ${fb}${liveBox('re')}${selfCheck}
   <label class="lab" for="interp2">다시 해석</label>
   <textarea id="interp2" data-in="draft" data-f="re">${esc(d.re)}</textarea>
-  <div class="row"><button class="btn go" data-act="submitRe">${ONLINE_AI() ? '제출하고 평가 받기' : '제출하고 스스로 확인'}</button>${hl < 5 ? `<button class="btn line" data-act="hint">힌트 ${hl + 1}/5 받기</button>` : ''}<button class="btn line" data-act="stage" data-k="ref">기준 번역으로</button></div>
+  <div class="row"><button class="btn go" data-act="submitRe">${ONLINE_AI() ? '제출하고 평가 받기' : '제출하고 스스로 확인'}</button>${hl < 5 ? `<button class="btn line" data-act="hint">힌트 ${hl + 1}/5 받기</button>` : ''}<button class="btn" data-act="stage" data-k="ref">다음</button></div>
   ${hints.length ? `<div class="hints">${H.slice(0, hl).map((h, i) => `<div class="card hint${i + 1}"><p class="lab">힌트 ${i + 1} · ${['핵심 구조', '단어 의미', '문법', '구문별 해석', '최종 기준 번역'][i]}</p><p>${esc(h)}</p></div>`).join('')}</div>` : ''}
   ${thoughtBox(x)}`;
 };
@@ -643,7 +683,7 @@ STAGE_UI.ref = (x) => {
   <div class="card"><p class="lab">이번 문장에서 배운 것</p>${plan.length ? `<ul>${plan.map(k => `<li>${keyName(k)} <span class="tag">${kLabel(knowledge(k).st)}</span></li>`).join('')}</ul>` : '<p class="mut">따로 배운 항목 없음</p>'}</div>
   ${(T.faq || []).length ? `<details class="card"><summary>왜 이렇게 해석하나요? (${T.faq.length})</summary>${T.faq.map(f => `<p><b>${esc(f.q)}</b><br>${esc(f.a)}</p>`).join('')}</details>` : ''}
   ${(T.unsure || []).length ? `<p class="unc">불확실: ${esc(T.unsure.join(' / '))}</p>` : ''}
-  <div class="row"><button class="btn line" data-act="stage" data-k="dict">받아쓰기 (선택)</button><button class="btn go" data-act="stage" data-k="phil">철학적 독해로</button></div>`;
+  <div class="row"><button class="btn line" data-act="stage" data-k="dict">받아쓰기 (선택)</button><button class="btn go" data-act="stage" data-k="phil">다음</button></div>`;
 };
 
 /* optional dictation */
@@ -651,7 +691,7 @@ STAGE_UI.dict = (x) => {
   const last = lastEv(x.s.id, x.ses, 'dict'); const d = draftOf(x);
   return `<h3>받아쓰기</h3><p class="hint">▶ 듣기를 누르고 들은 대로 쓰세요.</p>
   <textarea id="dictin" data-in="draft" data-f="dict" lang="${x.lang}" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(d.dict || '')}</textarea>
-  <div class="row"><button class="btn" data-act="dictCheck">비교하기</button><button class="btn line" data-act="dictShow">${APP.ui.dictShow ? '원문 다시 가리기' : '원문 보기'}</button><button class="btn line" data-act="stage" data-k="phil">건너뛰기</button></div>
+  <div class="row"><button class="btn" data-act="dictCheck">비교하기</button><button class="btn line" data-act="dictShow">${APP.ui.dictShow ? '원문 다시 가리기' : '원문 보기'}</button><button class="btn" data-act="stage" data-k="phil">다음</button></div>
   ${last ? `<div class="card"><p class="lab">결과</p>${renderDiff(last.res)}</div>` : ''}`;
 };
 ACT.dictShow = () => { APP.ui.dictShow = !APP.ui.dictShow; render(); };
@@ -689,7 +729,7 @@ STAGE_UI.phil = (x) => {
   <div class="card mynotes"><p class="lab">노트</p>${notes.map(n => `<div class="noteitem"><span class="tag">${esc(NOTE_TYPES[n.type])}</span> ${esc(n.text)}</div>`).join('') || '<p class="mut sm">아직 없음</p>'}
   <div class="row"><select id="ntype" data-in="ntype">${Object.entries(NOTE_TYPES).map(([k, v]) => `<option value="${k}" ${APP.ui.ntype === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
   <textarea id="nnew" placeholder="질문, 반론, 비교, 나의 생각…"></textarea><button class="btn" data-act="noteAdd">노트 저장</button></div>
-  <button class="btn go" data-act="stage" data-k="final">최종 확인으로</button>`;
+  <button class="btn go" data-act="stage" data-k="final">다음</button>`;
 };
 ACT.philSave = () => { const x = LC(); const t = (draftOf(x).phil || '').trim(); if (!t) { toast('설명을 써 주세요'); return; } E(x, 'phil', { text: t }); if (!ONLINE_AI()) E(x, 'aireq', { kind: 'phil' }); toast('저장했습니다'); render(); };
 ACT.philView = () => { const x = LC(); E(x, 'philview', {}); render(); };
@@ -715,7 +755,7 @@ STAGE_UI.final = (x) => {
   ${liveBox('judge')}
   <div class="card"><p class="lab">스스로 점검</p>${selfQs.map((q, i) => `<label class="chk"><input type="checkbox" data-in="selfq" value="${i}" ${(APP.ui.selfq || new Set()).has(i) ? 'checked' : ''}> ${q}</label>`).join('')}</div>
   ${done ? `<p class="good">이 문장은 학습 완료로 기록되었습니다. 복습 일정에 등록되었습니다.</p>` : ''}
-  <div class="row"><button class="btn go" data-act="finish">학습 완료 — 다음 문장</button><button class="btn line" data-act="skipSentence">완료하지 않고 다음 문장</button></div>`;
+  <div class="row"><button class="btn go" data-act="finish">다음 (학습 완료)</button><button class="btn line" data-act="skipSentence">완료하지 않고 다음 문장</button></div>`;
 };
 IN.fin = el => { const R = APP.ui.fin || (APP.ui.fin = {}); (R[el.dataset.k] ||= {}).text = el.value; };
 IN.selfq = el => { const s = APP.ui.selfq || (APP.ui.selfq = new Set()); el.checked ? s.add(Number(el.value)) : s.delete(Number(el.value)); };
