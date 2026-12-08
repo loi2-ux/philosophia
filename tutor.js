@@ -120,10 +120,11 @@ function paraSide(x, side, masked) {
   const out = [];
   const step = (j, d) => { for (; j >= 0 && j < x.T.s.length; j += d) { const z = x.T.s[j]; if (!mine(z)) continue; if (z.a !== x.s.a) break; if (!z.x) d < 0 ? out.unshift(z) : out.push(z); } };
   step(side === 'before' ? x.i - 1 : x.i + 1, side === 'before' ? -1 : 1);
-  const cut = side === 'before' ? out.slice(-4) : out.slice(0, 4); const more = out.length > cut.length;
+  // order on screen: the sentence just read (one line) → the sentence to read now (always whole) → what is still to come (faded)
+  const cut = side === 'before' ? out.slice(-1) : out.slice(0, 4); const more = side === 'after' && out.length > cut.length;
   const h = cut.map(z => `<span class="ps" data-act="gotoS" data-sid="${z.id}" role="button" tabindex="0">${esc(cleanT(z.t))}</span>`).join(' ');
   if (!h) return '';
-  return side === 'before' ? `<span class="pb">${more ? '… ' : ''}${h} </span>` : `<span class="pa"> ${h}${more ? ' …' : ''}</span>`;
+  return side === 'before' ? `<span class="pb">${h}</span>` : `<span class="pa"> ${h}${more ? ' …' : ''}</span>`;
 }
 /* the working card floats just under the current sentence, over the faded text still to come */
 function placeCard() {
